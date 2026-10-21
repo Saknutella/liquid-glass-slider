@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Liquid Glass Slider · 参数实验台</title>
+  <link rel="stylesheet" href="../dist/liquid-glass-slider.css?v=3.0.0">
+  <style>
+    :root { color-scheme: dark; --accent: #6ee7a8; --line: rgb(255 255 255 / 10%); --muted: #94a89b; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 34px 22px 80px;
+      color: #eaf4ed; font: 14px/1.55 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(ellipse 46% 38% at 8% 0%, #1d3b32, transparent 70%),
+        radial-gradient(ellipse 42% 40% at 94% 6%, #1b2a3d, transparent 70%),
+        radial-gradient(ellipse 50% 42% at 40% 100%, #22301f, transparent 70%),
+        #0b1210;
+    }
+    main { width: min(1180px, 100%); margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+    h1 { margin: 0 0 6px; font-size: clamp(22px, 3vw, 32px); letter-spacing: -.02em; }
+    header p { margin: 0; color: var(--muted); }
+    code { padding: 2px 6px; border-radius: 6px; background: rgb(255 255 255 / 8%); font-size: .94em; }
+    .stage-card { border: 1px solid var(--line); border-radius: 20px; overflow: hidden; background: rgb(255 255 255 / 4%); }
+    .stage { padding: 42px 26px 48px; background:
+        radial-gradient(ellipse 38% 55% at 10% 10%, #21423a, transparent 70%),
+        radial-gradient(ellipse 42% 55% at 90% 10%, #23324a, transparent 70%),
+        radial-gradient(ellipse 48% 60% at 32% 100%, #1f3a2b, transparent 70%), #0b1512; }
+    .stage[data-theme="light"] { background:
+        radial-gradient(ellipse 40% 55% at 10% 8%, #ffd9e7, transparent 70%),
+        radial-gradient(ellipse 44% 55% at 92% 10%, #cfe0ff, transparent 70%),
+        radial-gradient(ellipse 50% 60% at 30% 100%, #d6f5d3, transparent 70%), #f6faf7; }
+    .status { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    .status b { color: #cfeede; font-weight: 600; }
+
+    .panel { margin-top: 18px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+    .group { border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px 18px; background: rgb(255 255 255 / 3%); }
+    .group h2 { margin: 0 0 12px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    .row { display: grid; grid-template-columns: 92px 1fr 66px; align-items: center; gap: 10px; margin: 9px 0; }
+    .row label { color: #cfe0d6; font-size: 13px; }
+    .row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .row input[type="number"] { width: 66px; padding: 5px 6px; border-radius: 8px; border: 1px solid var(--line); background: rgb(255 255 255 / 6%); color: inherit; font: inherit; font-size: 12.5px; }
+    .row select, .row input[type="color"] { width: 100%; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: rgb(255 255 255 / 6%); color: inherit; font: inherit; font-size: 13px; }
+    .row input[type="color"] { height: 32px; padding: 2px; }
+    .row--checks { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 10px 0; color: #cfe0d6; font-size: 13px; }
+    .row--checks input { accent-color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .btn { padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: rgb(255 255 255 / 6%); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+    .btn:hover { background: rgb(255 255 255 / 12%); }
+    details.code { margin-top: 18px; border: 1px solid var(--line); border-radius: 14px; background: #07100c; }
+    details.code summary { cursor: pointer; padding: 12px 16px; color: var(--muted); font-size: 13px; }
+    pre { margin: 0; padding: 0 16px 16px; overflow: auto; color: #b9d9c7; font-size: 12px; line-height: 1.65; }
+    .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px); padding: 9px 16px; border-radius: 999px; background: #183b2c; color: #b9f4d3; border: 1px solid #2d6a4c; opacity: 0; transition: .25s ease; pointer-events: none; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>参数实验台</h1>
+        <p>用滑块或数字框改参数，实时作用在下面的组件上；所有值都对应 <code>CSS 变量</code> 或 <code>config</code>。</p>
+      </div>
+      <div class="actions">
+        <button class="btn" id="copy" type="button">复制配置代码</button>
+        <button class="btn" id="reset" type="button">恢复默认</button>
+      </div>
+    </header>
+
+    <section class="stage-card">
+      <div class="stage" id="stage" data-theme="dark"><div id="host"></div></div>
+      <div class="status">
+        <span>选中：<b id="status-value">首页</b></span>
+        <span>透镜宽度：<b id="status-width">—</b></span>
+        <span>主题：<b id="status-theme">dark</b></span>
+      </div>
+    </section>
+
+    <section class="panel" id="panel"></section>
+
+    <details class="code" open>
+      <summary>当前配置代码（可直接复制到项目里）</summary>
+      <pre><code id="code"></code></pre>
+    </details>
+    <div class="toast" id="toast">已复制</div>
+  </main>
+
+  <script src="../dist/liquid-glass-slider.js?v=3.0.0"></script>
+  <script>
+    const icons = {
+      home: '<path d="M3 12a3 3 0 0 1 1.4-2.55l10-6.3a3 3 0 0 1 3.2 0l10 6.3A3 3 0 0 1 29 12v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><rect x="14.5" y="15" width="3" height="9" rx="1.5" fill="white" fill-opacity=".7"/>',
+      digital: '<rect x="4" y="2" width="24" height="28" rx="3"/><rect x="12" y="23" width="8" height="2.8" rx="1.4" fill="white"/>',
+      discover: '<circle cx="16" cy="16" r="15"/><path d="m21.2 9.5-3 9-9 3 3-9Z" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>',
+      profile: '<circle cx="16" cy="9" r="7.5"/><path d="M3 30a2 2 0 0 1-2-2 9 9 0 0 1 9-8h12a9 9 0 0 1 9 8 2 2 0 0 1-2 2Z"/>',
+      message: '<rect x="3" y="5" width="26" height="20" rx="5"/><path d="M9 11h14M9 17h9" stroke="white" stroke-width="2.6" stroke-linecap="round" fill="none"/>',
+      plus: '<path d="M12 4v16M4 12h16"/>',
+    };
+    const allItems = [
+      { key: 'home', label: '首页', icon: icons.home },
+      { key: 'digital', label: '数码', icon: icons.digital },
+      { key: 'message', label: '消息', icon: icons.message },
+      { key: 'discover', label: '发现', icon: icons.discover },
+      { key: 'profile', label: '我的', icon: icons.profile },
+    ];
+
+    const DEFAULTS = {
+      items: 4,
+      action: true,
+      theme: 'dark',
+      accent: '#6ee7a8',
+      height: 132,
+      padding: 7,
+      protrude: 28,
+      iconSize: 48,
+      labelSize: 24,
+      lensStrength: 26,
+      lensDepth: 6,
+      lensCab: 2.2,
+      lensBlur: 0,
+      lensBrightness: 1.1,
+      lensSaturate: 1.5,
+      baseStrength: 18,
+      baseDepth: 9,
+      baseCab: .5,
+      baseBlur: 3,
+      lensSlots: 1.38,
+      coverThreshold: .85,
+      magnify: .1,
+      settleStiffness: 260,
+      settleDamping: 19,
+      restSlack: .25,
+    };
+    const state = { ...DEFAULTS };
+
+    // 每个参数：CSS 变量（即时生效）或 config 路径（传给实例）。
+    const specs = [
+      { group: '尺寸 & 排版', key: 'height', label: '横幅高度', min: 64, max: 170, step: 1, unit: 'px', css: '--glass-height' },
+      { key: 'padding', label: '内边距', min: 2, max: 16, step: 1, unit: 'px', css: '--glass-padding' },
+      { key: 'protrude', label: '上下探出', min: 6, max: 44, step: 1, unit: 'px', css: '--glass-lens-protrude' },
+      { key: 'iconSize', label: '图标尺寸', min: 20, max: 64, step: 1, unit: 'px', css: '--glass-icon-size' },
+      { key: 'labelSize', label: '文字大小', min: 12, max: 32, step: 1, unit: 'px', css: '--glass-label-size' },
+      { group: '透镜材质', key: 'lensStrength', label: '折射强度', min: 6, max: 60, step: 1, css: '--glass-lens-strength' },
+      { key: 'lensDepth', label: '倒角深度', min: 2, max: 24, step: 1, css: '--glass-lens-depth' },
+      { key: 'lensCab', label: '色散量', min: 0, max: 8, step: .1, css: '--glass-lens-cab' },
+      { key: 'lensBlur', label: '整体模糊', min: 0, max: 6, step: .1, css: '--glass-lens-blur' },
+      { key: 'lensBrightness', label: '亮度', min: .6, max: 1.6, step: .02, css: '--glass-lens-brightness' },
+      { key: 'lensSaturate', label: '饱和度', min: .6, max: 2.4, step: .02, css: '--glass-lens-saturate' },
+      { group: '底座材质', key: 'baseStrength', label: '底座强度', min: 0, max: 40, step: 1, css: '--glass-base-strength' },
+      { key: 'baseDepth', label: '底座深度', min: 0, max: 20, step: 1, css: '--glass-base-depth' },
+      { key: 'baseCab', label: '底座色散', min: 0, max: 4, step: .1, css: '--glass-base-cab' },
+      { key: 'baseBlur', label: '底座模糊', min: 0, max: 16, step: 1, unit: 'px', css: '--glass-base-blur' },
+      { group: '动效 & 交互', key: 'lensSlots', label: '拖动宽度', min: 1, max: 2, step: .02, unit: '槽', config: ['lensSlots'] },
+      { key: 'coverThreshold', label: '覆盖阈值', min: .3, max: 1.2, step: .01, config: ['coverThreshold'] },
+      { key: 'magnify', label: '图标放大', min: 0, max: .4, step: .01, config: ['magnify'] },
+      { key: 'settleStiffness', label: '吸附刚度', min: 80, max: 600, step: 10, config: ['settle', 'stiffness'] },
+      { key: 'settleDamping', label: '吸附阻尼', min: 6, max: 50, step: 1, config: ['settle', 'damping'] },
+      { key: 'restSlack', label: '回弹越界', min: 0, max: .6, step: .01, config: ['restSlack'] },
+    ];
+
+    const host = document.getElementById('host');
+    const stage = document.getElementById('stage');
+    const panel = document.getElementById('panel');
+    const codeEl = document.getElementById('code');
+    const statusValue = document.getElementById('status-value');
+    const statusWidth = document.getElementById('status-width');
+    const statusTheme = document.getElementById('status-theme');
+    const toast = document.getElementById('toast');
+    let nav = null;
+    const inputs = new Map();
+
+    const itemsFor = (count) => allItems.slice(0, count).map(({ label, icon }) => ({ label, icon }));
+
+    function applyCssVars(element) {
+      for (const spec of specs) {
+        if (!spec.css) continue;
+        const value = state[spec.key];
+        element.style.setProperty(spec.css, spec.unit === 'px' ? `${value}px` : String(value));
+      }
+      element.style.setProperty('--glass-accent', state.accent);
+      element.dataset.theme = state.theme;
+    }
+
+    function configFromState() {
+      return {
+        lensSlots: state.lensSlots,
+        coverThreshold: state.coverThreshold,
+        magnify: state.magnify,
+        restSlack: state.restSlack,
+        settle: { stiffness: state.settleStiffness, damping: state.settleDamping },
+      };
+    }
+
+    function build() {
+      if (nav) nav.destroy();
+      nav = LiquidGlassSlider.create('#host', {
+        theme: state.theme,
+        accent: state.accent,
+        legend: '底部导航',
+        value: 0,
+        items: itemsFor(state.items),
+        action: state.action ? { label: '发布', icon: icons.plus } : undefined,
+        actionAt: Math.floor(state.items / 2),
+        config: configFromState(),
+        onChange: (value, item) => { statusValue.textContent = item.label; },
+      });
+      applyCssVars(nav.element);
+      statusTheme.textContent = state.theme;
+      requestAnimationFrame(updateStatus);
+      renderCode();
+    }
+
+    function updateStatus() {
+      if (!nav) return;
+      const thumb = nav.element.querySelector('.glass-slider__thumb');
+      const width = thumb ? thumb.getBoundingClientRect().width : 0;
+      statusWidth.textContent = width ? `${Math.round(width)}px` : '—';
+    }
+
+    function setValue(spec, raw) {
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return;
+      state[spec.key] = value;
+      for (const input of inputs.get(spec.key)) input.value = value;
+      if (!nav) return;
+      if (spec.css) {
+        nav.element.style.setProperty(spec.css, spec.unit === 'px' ? `${value}px` : String(value));
+      } else if (spec.config) {
+        const patch = {};
+        let target = patch;
+        spec.config.forEach((key, index) => {
+          if (index === spec.config.length - 1) target[key] = value;
+          else target = (target[key] = {});
+        });
+        nav.setConfig(patch);
+      }
+      requestAnimationFrame(updateStatus);
+      renderCode();
+    }
+
+    function controlRow(spec) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const label = document.createElement('label');
+      label.textContent = spec.label;
+      label.htmlFor = `range-${spec.key}`;
+
+      const range = document.createElement('input');
+      range.type = 'range';
+      range.id = `range-${spec.key}`;
+      range.min = spec.min;
+      range.max = spec.max;
+      range.step = spec.step;
+      range.value = state[spec.key];
+
+      const number = document.createElement('input');
+      number.type = 'number';
+      number.min = spec.min;
+      number.max = spec.max;
+      number.step = spec.step;
+      number.value = state[spec.key];
+      number.setAttribute('aria-label', `${spec.label} 数值`);
+
+      range.addEventListener('input', () => setValue(spec, range.value));
+      number.addEventListener('input', () => setValue(spec, number.value));
+      number.addEventListener('blur', () => {
+        const clamped = Math.min(spec.max, Math.max(spec.min, Number(number.value) || state[spec.key]));
+        setValue(spec, clamped);
+      });
+
+      inputs.set(spec.key, [range, number]);
+      row.append(label, range, number);
+      return row;
+    }
+
+    function buildPanel() {
+      const groups = new Map();
+      let currentGroup = '';
+      for (const spec of specs) {
+        if (spec.group) currentGroup = spec.group;
+        if (!currentGroup) continue;
+        if (!groups.has(currentGroup)) groups.set(currentGroup, []);
+        groups.get(currentGroup).push(spec);
+      }
+      for (const [name, list] of groups) {
+        const group = document.createElement('div');
+        group.className = 'group';
+        const title = document.createElement('h2');
+        title.textContent = name;
+        group.append(title);
+        list.forEach((spec) => group.append(controlRow(spec)));
+        panel.append(group);
+      }
+
+      // 结构控制（需要重建实例）
+      const struct = document.createElement('div');
+      struct.className = 'group';
+      struct.innerHTML = `
+        <h2>结构 & 主题</h2>
+        <div class="row"><label for="items">导航项数</label>
+          <select id="items">
+            <option value="3">3 项（无按钮）</option>
+            <option value="4">4 项 + 按钮</option>
+            <option value="5">5 项 + 按钮</option>
+          </select>
+          <span></span>
+        </div>
+        <div class="row"><label for="theme">主题</label>
+          <select id="theme"><option value="dark">深色</option><option value="light">浅色</option></select>
+          <span></span>
+        </div>
+        <div class="row"><label for="accent">强调色</label>
+          <input id="accent" type="color" value="${state.accent}">
+          <span></span>
+        </div>
+        <div class="row--checks">
+          <label><input id="action" type="checkbox" ${state.action ? 'checked' : ''}> 中间按钮</label>
+        </div>`;
+      panel.append(struct);
+
+      struct.querySelector('#items').value = String(state.items);
+      struct.querySelector('#theme').value = state.theme;
+      struct.querySelector('#items').addEventListener('change', (event) => {
+        state.items = Number(event.target.value);
+        state.action = state.items > 3;
+        struct.querySelector('#action').checked = state.action;
+        stage.dataset.theme = state.theme;
+        build();
+      });
+      struct.querySelector('#theme').addEventListener('change', (event) => {
+        state.theme = event.target.value;
+        stage.dataset.theme = state.theme;
+        if (nav) nav.element.dataset.theme = state.theme;
+        statusTheme.textContent = state.theme;
+        renderCode();
+      });
+      struct.querySelector('#accent').addEventListener('input', (event) => {
+        state.accent = event.target.value;
+        nav?.element.style.setProperty('--glass-accent', state.accent);
+        renderCode();
+      });
+      struct.querySelector('#action').addEventListener('change', (event) => {
+        state.action = event.target.checked;
+        build();
+      });
+    }
+
+    function renderCode() {
+      const vars = [
+        ['--glass-height', `${state.height}px`],
+        ['--glass-padding', `${state.padding}px`],
+        ['--glass-lens-protrude', `${state.protrude}px`],
+        ['--glass-icon-size', `${state.iconSize}px`],
+        ['--glass-label-size', `${state.labelSize}px`],
+        ['--glass-lens-strength', state.lensStrength],
+        ['--glass-lens-depth', state.lensDepth],
+        ['--glass-lens-cab', state.lensCab],
+        ['--glass-lens-blur', state.lensBlur],
+        ['--glass-lens-brightness', state.lensBrightness],
+        ['--glass-lens-saturate', state.lensSaturate],
+        ['--glass-base-strength', state.baseStrength],
+        ['--glass-base-depth', state.baseDepth],
+        ['--glass-base-cab', state.baseCab],
+        ['--glass-base-blur', `${state.baseBlur}px`],
+        ['--glass-accent', state.accent],
+      ];
+      const css = vars.map(([name, value]) => `  ${name}: ${value};`).join('\n');
+      const config = JSON.stringify({
+        lensSlots: Number(state.lensSlots),
+        coverThreshold: Number(state.coverThreshold),
+        magnify: Number(state.magnify),
+        restSlack: Number(state.restSlack),
+        settle: { stiffness: Number(state.settleStiffness), damping: Number(state.settleDamping) },
+      }, null, 2).replace(/\n/g, '\n  ');
+      codeEl.textContent = `/* 1) 引入 dist/liquid-glass-slider.css + .js */
+
+/* 2) 组件外观：CSS 变量 */
+.my-nav {
+${css}
+}
+
+/* 3) 生成组件 */
+const nav = LiquidGlassSlider.create('#host', {
+  theme: '${state.theme}',
+  accent: '${state.accent}',
+  items: [ /* ${state.items} 项，见示例 */ ],
+  ${state.action ? "action: { label: '发布', icon: plus }," : ''}
+  actionAt: ${Math.floor(state.items / 2)},
+  config: ${config},
+});`;
+    }
+
+    document.getElementById('copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(codeEl.textContent);
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 1400);
+      } catch {
+        toast.textContent = '复制失败，请手动选择代码';
+        toast.classList.add('show');
+      }
+    });
+
+    document.getElementById('reset').addEventListener('click', () => {
+      Object.assign(state, DEFAULTS);
+      inputs.forEach((list) => list.forEach((input) => {
+        const spec = specs.find((item) => inputs.get(item.key) === list);
+        input.value = state[spec.key];
+      }));
+      document.querySelector('#items').value = String(state.items);
+      document.querySelector('#theme').value = state.theme;
+      document.querySelector('#accent').value = state.accent;
+      document.querySelector('#action').checked = state.action;
+      stage.dataset.theme = state.theme;
+      build();
+    });
+
+    buildPanel();
+    build();
+  </script>
+</body>
+</html>

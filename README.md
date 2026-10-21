@@ -248,6 +248,7 @@ liquid-glass-slider/
 │  └─ NOTICE.md                    # 第三方许可
 ├─ examples/library.html       # create() API 最小示例
 ├─ examples/showcase.html      # 组件库展示（多实例 + 运行时调参）
+├─ examples/playground.html    # 参数实验台（滑块/数字框实时调参）
 ├─ index.html                  # 完整预览页（引用 dist）
 ├─ liquid-glass.css            # 组件样式源码
 ├─ liquid-glass.js             # 组件源码（含 create API）
@@ -285,6 +286,7 @@ node tools/states.mjs      # 跑回归（需要先启动静态服务器）
 3. 需要跑回归的话：`npm install`（只有 `puppeteer-core` 一个 devDependency），
    本机已有 Chromium/Edge 即可，`node tools/states.mjs`；
 4. 可选：`npm publish`（`files` 只包含 `dist` 与说明文档）。
+
 
 
 
