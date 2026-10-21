@@ -1,0 +1,46 @@
+{
+  "name": "liquid-glass-slider",
+  "version": "3.0.0",
+  "description": "iOS 26 风格液态玻璃滑动导航 · 可直接引用的标准单元（原生 JS，无运行时依赖）",
+  "main": "dist/liquid-glass-slider.js",
+  "module": "dist/liquid-glass-slider.esm.js",
+  "style": "dist/liquid-glass-slider.css",
+  "exports": {
+    ".": {
+      "import": "./dist/liquid-glass-slider.esm.js",
+      "default": "./dist/liquid-glass-slider.js"
+    },
+    "./style.css": "./dist/liquid-glass-slider.css"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "check": "node tools/states.mjs",
+    "standalone": "node tools/build.mjs && node tools/standalone.mjs"
+  },
+  "keywords": [
+    "liquid-glass",
+    "ios",
+    "slider",
+    "navigation",
+    "glass",
+    "backdrop-filter"
+  ],
+  "author": "Liquid Glass Slider contributors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/<your-name>/liquid-glass-slider.git"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.11.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

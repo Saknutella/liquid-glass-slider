@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Liquid Glass · 滑动导航</title>
+  <link rel="stylesheet" href="./dist/liquid-glass-slider.css?v=3.0.0">
+  <link rel="stylesheet" href="./preview.css">
+  <script src="./dist/liquid-glass-slider.js?v=3.0.0" defer></script>
+  <script src="./preview.js" defer></script>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview__header">
+      <a class="wordmark" href="./index.html" aria-label="Liquid Glass 示例首页">
+        <span class="wordmark__symbol" aria-hidden="true"></span> INTERFACE STUDY
+      </a>
+      <span class="edition">CSS / 01</span>
+    </header>
+
+    <section class="intro" aria-labelledby="title">
+      <p class="eyebrow">LIQUID GLASS</p>
+      <h1 id="title">指尖之下，<span>轻盈流动。</span></h1>
+      <p class="intro__description">半透明的玻璃，柔和的光。按住时玻璃四周等比放大；拖动会横向展开，松手带惯性回弹并吸附到最近的选项。</p>
+      <div class="theme-switch" role="group" aria-label="预览背景">
+        <button type="button" data-preview-theme="light" aria-pressed="true">浅色</button>
+        <button type="button" data-preview-theme="dark" aria-pressed="false">深色</button>
+      </div>
+    </section>
+
+    <section class="stage" aria-label="交互演示">
+      <div class="stage__background" aria-hidden="true">
+        <div class="ghost-line ghost-line--green">#发现生活里的小美好</div>
+        <div class="ghost-line">让喜欢的事物，在这里相遇。</div>
+        <div class="ghost-line">感受微风、阳光，和每一个日常。</div>
+        <div class="ghost-line ghost-line--last">记录此刻，也发现下一刻。</div>
+      </div>
+      <div class="stage__component">
+        <!-- 复制此 fieldset 和 liquid-glass.css，即可获得纯 CSS 版本。 -->
+        <fieldset class="glass-slider" data-theme="light">
+          <legend class="glass-slider__legend">底部导航</legend>
+          <span class="glass-slider__rest" aria-hidden="true"></span>
+          <span class="glass-slider__thumb" aria-hidden="true"></span>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-home" value="0" checked>
+          <label class="glass-slider__item" for="nav-home">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M3 12a3 3 0 0 1 1.4-2.55l10-6.3a3 3 0 0 1 3.2 0l10 6.3A3 3 0 0 1 29 12v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+              <rect x="14.5" y="15" width="3" height="9" rx="1.5" fill="white" fill-opacity=".7"/>
+            </svg>
+            <span>首页</span>
+          </label>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-digital" value="1">
+          <label class="glass-slider__item" for="nav-digital">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="4" y="2" width="24" height="28" rx="3"/>
+              <rect x="12" y="23" width="8" height="2.8" rx="1.4" fill="white"/>
+            </svg>
+            <span>数码</span>
+          </label>
+
+          <button class="glass-slider__action" type="button" aria-label="发布新内容">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+          </button>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-discover" value="3">
+          <label class="glass-slider__item" for="nav-discover">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="15"/>
+              <path d="m21.2 9.5-3 9-9 3 3-9Z" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>
+            </svg>
+            <span>发现</span>
+          </label>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-profile" value="4">
+          <label class="glass-slider__item" for="nav-profile">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="9" r="7.5"/>
+              <path d="M3 30a2 2 0 0 1-2-2 9 9 0 0 1 9-8h12a9 9 0 0 1 9 8 2 2 0 0 1-2 2Z"/>
+            </svg>
+            <span>我的</span>
+          </label>
+        </fieldset>
+      </div>
+      <div class="stage__caption">
+        <span><span class="status-dot"></span><span id="selection-status">当前：首页</span></span>
+        <span>点击切换 · 按住拖动放大</span>
+      </div>
+    </section>
+
+    <section class="details" aria-label="组件特性">
+      <div><span class="detail__index">材质</span><h2>看得见的通透</h2><p>松手后，液态玻璃沉为一枚较暗的毛玻璃胶囊。</p></div>
+      <div><span class="detail__index">动效</span><h2>跟得上的手感</h2><p>拖动时玻璃放大、拉伸，松手带惯性回弹并吸附。</p></div>
+      <div><span class="detail__index">使用</span><h2>一个标准单元</h2><p>自动挂载，也可按需 mount / refresh / destroy。</p></div>
+    </section>
+
+    <footer class="preview__footer">
+      <span>基于参考图制作的 Web 视觉近似</span>
+      <a href="./dist/liquid-glass-slider.css?v=3.0.0" download>下载组件 CSS <span aria-hidden="true">↗</span></a>
+    </footer>
+  </main>
+  <div class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
+
+
+
+

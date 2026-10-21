@@ -1,0 +1,15 @@
+# 依赖
+node_modules/
+
+# 本地备份 / 临时脚本 / 测试截图与浏览器 profile
+backups/
+build/
+*.zip
+edge-profile*/
+*.log
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

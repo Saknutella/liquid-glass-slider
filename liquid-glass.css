@@ -1,0 +1,417 @@
+/*
+ * Liquid Glass 滑动导航 · 无需构建
+ * 底座与透镜的折射由 glass-material.js 生成；这里只描述材质、比例与光。
+ *
+ * 两种材质状态：
+ * - 静止：较暗的毛玻璃胶囊（.glass-slider__rest），选中项保持 accent 色；
+ * - 按下/拖动：清透的液态透镜（.glass-slider__thumb），会随拖动放大，
+ *   覆盖到的图标显示为选中色，松手后吸附到最近的选项并缩回。
+ *
+ * 图层（从下到上）：
+ * 0  底座折射与模糊（::before）
+ * 1  静止毛玻璃胶囊
+ * 2  导航文字与图标
+ * 3  底座边线（::after）
+ * 4  发布按钮 + 透镜内的选中色副本（.glass-slider__tint）
+ * 5  液态透镜（.glass-slider__thumb，按下/拖动时浮到最上）
+ */
+.glass-slider {
+  --glass-height: clamp(64px, 13vw, 132px);
+  --glass-padding: clamp(4px, .62vw, 6px);
+  --glass-radius: calc(var(--glass-height) / 2);
+  /* 选中胶囊正好占一个选项宽，居中于图标，两端槽位也不会探出底座。 */
+  --glass-thumb-width: 1;
+  --glass-thumb-inset: 0px;
+  --glass-thumb-radius: calc(var(--glass-height) / 2);
+  /* 拖动时透镜最多再放大多少：宽度 ×(1 + grow)，高度 ×(1 + rise)。 */
+  --glass-lens-grow: 1.5;
+  --glass-lens-rise: .6;
+  --glass-lens-protrude: 28px;
+  --press: 0;
+  --stretch: 1;
+  --squash: 1;
+  --lean: 0deg;
+  --drag-x: 0px;
+  --active-index: 0;
+  --fallback-x: 0%;
+  --glass-blur: 9px;
+  --glass-tint: rgb(255 255 255 / 10%);
+  --glass-edge: rgb(255 255 255 / 92%);
+  --glass-ink: #171a18;
+  --glass-accent: #0d995c;
+  --glass-icon-cutout: #fff;
+  --glass-selected: rgb(255 255 255 / 6%);
+  --glass-highlight: rgb(255 255 255 / 52%);
+  --glass-rest-tint: rgb(58 72 66 / 27%);
+  --glass-rest-edge: rgb(255 255 255 / 38%);
+  --glass-fallback: #eeeFef;
+  --glass-spring: cubic-bezier(.22, 1.35, .35, 1);
+  /* 布局与排版 */
+  --glass-max-width: 900px;
+  --glass-font: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  --glass-grid: repeat(var(--glass-slots, 5), minmax(0, 1fr));
+  --glass-border-width: 1px;
+  --glass-backdrop-saturate: 160%;
+  /* 底座外观 */
+  --glass-sheen: linear-gradient(160deg, rgb(255 255 255 / 12%), transparent 45%);
+  --glass-shadow: 0 16px 40px -20px rgb(26 42 33 / 22%),
+    inset 0 2px 1px rgb(255 255 255 / 95%),
+    inset 0 -1px 2px rgb(255 255 255 / 70%);
+  --glass-edge-border: 1px solid rgb(255 255 255 / 48%);
+  --glass-edge-highlight: inset 2px 0 2px rgb(255 255 255 / 70%);
+  /* 透镜 / 静止胶囊外观 */
+  --glass-thumb-bg: rgb(255 255 255 / 10%);
+  --glass-thumb-glow: inset 0 0 4px 0 rgb(250 250 250 / 50%);
+  --glass-thumb-shadow: 0 10px 24px -12px rgb(25 40 32 / 32%);
+  --glass-rest-blur: blur(5px) saturate(135%);
+  --glass-rest-shadow: inset 0 1px 0 rgb(255 255 255 / 46%),
+    inset 0 -2px 3px -1px rgb(0 0 0 / 10%),
+    0 2px 10px -4px rgb(20 32 25 / 30%);
+  --glass-tint-copy-scale: 1.04;
+  /* 选项排版 */
+  --glass-item-gap: clamp(5px, 1vw, 12px);
+  --glass-label-size: clamp(14px, 2.25vw, 24px);
+  --glass-label-weight: 650;
+  --glass-label-line-height: 1.15;
+  --glass-icon-size: clamp(26px, 4.8vw, 48px);
+  --glass-icon-transition: 400ms var(--glass-spring);
+  --glass-item-transition: color 200ms ease, transform 220ms ease;
+  --glass-focus-width: 3px;
+  --glass-focus-offset: -4px;
+  --glass-icon-active-scale: .9;
+  /* 中间按钮 */
+  --glass-action-width: 72%;
+  --glass-action-height: 68%;
+  --glass-action-min: 44px;
+  --glass-action-radius: calc(var(--glass-height) * .28);
+  --glass-action-color: #fff;
+  --glass-action-bg: radial-gradient(ellipse at 15% 0%, rgb(255 255 255 / 40%), transparent 65%),
+    linear-gradient(135deg, #38ac7c, #088b50);
+  --glass-action-icon-size: 48%;
+  --glass-action-stroke: 3.5;
+  --glass-action-active-scale: .91;
+  --glass-action-shadow: inset 0 1px 1px rgb(255 255 255 / 25%);
+  --glass-item-transition-fast: color 180ms ease;
+  --glass-action-transition: transform 300ms var(--glass-spring), filter 200ms ease;
+  --glass-hover-lift: -2px;
+  --glass-hover-brightness: 1.07;
+  --light-x: 26%;
+  --light-angle: -38deg;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--glass-grid);
+  align-items: stretch;
+  box-sizing: border-box;
+  width: min(100%, var(--glass-max-width));
+  min-width: 0;
+  height: var(--glass-height);
+  margin: 0;
+  padding: var(--glass-padding);
+  border: var(--glass-border-width) solid var(--glass-edge);
+  border-radius: var(--glass-radius);
+  color: var(--glass-ink);
+  background: transparent;
+  box-shadow: var(--glass-shadow);
+  font-family: var(--glass-font);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+/* 底座负责背景；最上层移动透镜另外采样文字、图标与发布按钮。 */
+.glass-slider::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 12%), transparent 45%),
+    var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
+  backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
+  pointer-events: none;
+}
+
+/* 玻璃边缘的高光，与模糊层分离。 */
+.glass-slider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: var(--glass-edge-border);
+  border-radius: inherit;
+  box-shadow: var(--glass-edge-highlight);
+  pointer-events: none;
+}
+
+/* 原生 radio 保留焦点、方向键和读屏支持。 */
+.glass-slider__input,
+.glass-slider__legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* JS 接管位移；无 JS 时用每项固定的百分比兜底，选中胶囊仍居中于图标。 */
+.glass-slider:has(.glass-slider__input[value="0"]:checked) { --active-index: 0; --fallback-x: 0%; }
+.glass-slider:has(.glass-slider__input[value="1"]:checked) { --active-index: 1; --fallback-x: 100%; }
+.glass-slider:has(.glass-slider__input[value="3"]:checked) { --active-index: 3; --fallback-x: 300%; }
+.glass-slider:has(.glass-slider__input[value="4"]:checked) { --active-index: 4; --fallback-x: 400%; }
+
+/* 液态透镜与静止胶囊共用几何，保证“液化 → 毛玻璃”只是材质的过渡。 */
+.glass-slider__thumb,
+.glass-slider__rest {
+  position: absolute;
+  z-index: 5;
+  top: calc(var(--glass-padding) + var(--glass-thumb-inset));
+  bottom: calc(var(--glass-padding) + var(--glass-thumb-inset));
+  left: var(--glass-padding);
+  width: calc((100% - var(--glass-padding) * 2) / var(--glass-slots, 5) * var(--glass-thumb-width));
+  box-sizing: border-box;
+  border-radius: var(--glass-thumb-radius);
+  transform:
+    translate3d(var(--drag-x, var(--fallback-x, 0%)), 0, 0)
+    scale(var(--stretch, 1), var(--squash, 1))
+    skewX(var(--lean, 0deg));
+  transform-origin: center;
+  pointer-events: none;
+}
+
+/* 液态透镜：按 vendor 组件 button 变体的材质（10% 白底 + 4px 内发光）。 */
+.glass-slider__thumb {
+  opacity: var(--press);
+  border: 0;
+  background: var(--glass-thumb-bg);
+  -webkit-backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  box-shadow: var(--glass-thumb-glow), var(--glass-thumb-shadow);
+}
+
+/* 静止选中层：较暗的毛玻璃 / smoked liquid glass。 */
+.glass-slider__rest {
+  z-index: 1;
+  border: 1px solid var(--glass-rest-edge);
+  background: var(--glass-rest-tint);
+  -webkit-backdrop-filter: var(--glass-rest-blur);
+  backdrop-filter: var(--glass-rest-blur);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 46%),
+    inset 0 -2px 3px -1px rgb(0 0 0 / 10%),
+    0 2px 10px -4px rgb(20 32 25 / 30%);
+  opacity: calc(1 - var(--press));
+  /* 静止胶囊用自己的位置变量，避免按下放大/回弹时被透镜的放大偏移带跑。 */
+  transform:
+    translate3d(var(--rest-x, var(--drag-x, var(--fallback-x, 0%))), 0, 0)
+    scale(var(--stretch, 1), var(--squash, 1))
+    skewX(var(--lean, 0deg));
+}
+
+/* 选中色副本：只在透镜轮廓内显示，随透镜一起淡入淡出，不会闪烁。 */
+.glass-slider__tint {
+  position: absolute;
+  inset: var(--glass-padding);
+  z-index: 4;
+  display: grid;
+  grid-template-columns: var(--glass-grid);
+  opacity: var(--press);
+  pointer-events: none;
+}
+
+/* 透镜边缘的高光/色散全部交给 vendor 的 displacement filter，不再手动画彩虹环。 */
+
+.glass-slider__item {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--glass-item-gap);
+  min-width: 0;
+  border-radius: var(--glass-thumb-radius);
+  color: inherit;
+  font-size: var(--glass-label-size);
+  font-weight: var(--glass-label-weight);
+  line-height: var(--glass-label-line-height);
+  cursor: pointer;
+  transition: var(--glass-item-transition);
+  transform: translateY(var(--item-lift, 0px)) scale(var(--item-scale, 1));
+}
+
+.glass-slider__item svg {
+  display: block;
+  width: var(--glass-icon-size);
+  height: var(--glass-icon-size);
+  flex: none;
+  fill: currentColor;
+  transition: transform var(--glass-icon-transition);
+}
+
+.glass-slider__item svg [fill="white"] { fill: var(--glass-icon-cutout); }
+.glass-slider__item svg [stroke="white"] { stroke: var(--glass-icon-cutout); }
+
+.glass-slider__input:checked + .glass-slider__item {
+  color: var(--glass-accent);
+  /* 选中瞬间直接到位，避免出现“未选中色 → 选中色”的过渡闪烁。 */
+  transition: none;
+}
+
+/* data-covered 只用于放大与测试，选中色由透镜内副本按裁剪比例呈现。 */
+.glass-slider__tint .glass-slider__item {
+  color: var(--glass-accent);
+  transform: translateY(var(--item-lift, 0px)) scale(calc(var(--item-scale, 1) * var(--glass-tint-copy-scale)));
+}
+
+/* 按住/拖动期间：真实图标回到未选中色，选中色只在透镜覆盖的区域内显示。 */
+.glass-slider[data-gesture] > .glass-slider__item,
+.glass-slider[data-gesture] > .glass-slider__input:checked + .glass-slider__item {
+  color: var(--glass-ink);
+  transition: none;
+}
+
+/* 只有键盘操作才显示焦点环；鼠标/触摸拖动后不出现绿色描边。 */
+html[data-input="keyboard"] .glass-slider__input:focus-visible + .glass-slider__item,
+html[data-input="keyboard"] .glass-slider__action:focus-visible {
+  outline: 3px solid var(--glass-accent);
+  outline-offset: -4px;
+}
+
+.glass-slider__item:active svg { transform: scale(var(--glass-icon-active-scale)); }
+
+/* 中间的“+”是独立操作，不参与四个导航项的选择。 */
+.glass-slider__action {
+  position: relative;
+  z-index: 4;
+  place-self: center;
+  display: grid;
+  place-items: center;
+  width: var(--glass-action-width);
+  height: var(--glass-action-height);
+  min-width: var(--glass-action-min);
+  min-height: var(--glass-action-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--glass-action-radius);
+  color: var(--glass-action-color);
+  background: var(--glass-action-bg);
+  box-shadow: var(--glass-action-shadow);
+  cursor: pointer;
+  transition: var(--glass-action-transition);
+}
+
+.glass-slider__action svg {
+  width: var(--glass-action-icon-size);
+  height: var(--glass-action-icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--glass-action-stroke);
+  stroke-linecap: round;
+}
+
+.glass-slider__action:active { transform: scale(var(--glass-action-active-scale)); }
+
+.glass-slider[data-dragging] { cursor: grabbing; }
+.glass-slider[data-dragging] .glass-slider__item { cursor: grabbing; }
+.glass-slider[data-enhanced] .glass-slider__thumb,
+.glass-slider[data-enhanced] .glass-slider__rest { transition: none; }
+.glass-slider[data-enhanced] .glass-slider__item { transition: var(--glass-item-transition-fast); }
+.glass-slider[data-interacting] .glass-slider__item { transition: none; }
+
+@media (hover: hover) {
+  .glass-slider__item:hover svg { transform: translateY(var(--glass-hover-lift)); }
+  .glass-slider__action:hover { filter: brightness(var(--glass-hover-brightness)); }
+}
+
+.glass-slider[data-theme="dark"] {
+  --glass-tint: rgb(34 42 38 / 26%);
+  --glass-edge: rgb(255 255 255 / 30%);
+  --glass-ink: #f3f7f4;
+  --glass-accent: #69e5a5;
+  --glass-icon-cutout: #1c2b22;
+  --glass-selected: rgb(224 255 238 / 5%);
+  --glass-highlight: rgb(255 255 255 / 22%);
+  --glass-rest-tint: rgb(255 255 255 / 13%);
+  --glass-rest-edge: rgb(255 255 255 / 18%);
+  --glass-fallback: #29372f;
+  --glass-shadow: 0 18px 44px -22px rgb(0 0 0 / 55%),
+    inset 0 1px 1px rgb(255 255 255 / 10%),
+    inset 0 -1px 2px rgb(0 0 0 / 30%);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-slider::before { background: var(--glass-fallback); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-slider::before {
+    background: var(--glass-fallback);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* 不透明的选中层放回内容下方，避免遮住标签。 */
+  .glass-slider__thumb { display: none; }
+  .glass-slider__rest { opacity: 1; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass-slider__tint { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-slider *,
+  .glass-slider *::before,
+  .glass-slider *::after { transition: none !important; }
+  .glass-slider__thumb, .glass-slider__rest { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .glass-slider { border: 2px solid ButtonText; }
+  .glass-slider::before,
+  .glass-slider::after,
+  .glass-slider__thumb,
+  .glass-slider__rest,
+  .glass-slider__tint { display: none; }
+  .glass-slider__input:checked + .glass-slider__item {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+  .glass-slider__action { border: 2px solid ButtonText; }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* vendor 组件没有额外的描边层，边缘感由 inset 4px 内发光提供。 */
+
+
+
+
+

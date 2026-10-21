@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Liquid Glass Slider · 组件库</title>
+  <link rel="stylesheet" href="../dist/liquid-glass-slider.css?v=3.0.0">
+  <style>
+    :root {
+      --bg: #0b1210;
+      --panel: rgb(255 255 255 / 5%);
+      --line: rgb(255 255 255 / 10%);
+      --text: #e9f3ec;
+      --muted: #93a99c;
+      --accent: #6ee7a8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(ellipse 46% 40% at 10% 0%, #1d3b32, transparent 70%),
+        radial-gradient(ellipse 42% 40% at 92% 8%, #1b2a3d, transparent 70%),
+        radial-gradient(ellipse 50% 45% at 40% 100%, #23301f, transparent 70%),
+        var(--bg);
+      padding: 56px 28px 96px;
+    }
+    main { width: min(1120px, 100%); margin: 0 auto; }
+    header { margin-bottom: 40px; }
+    .eyebrow { margin: 0 0 10px; color: var(--accent); letter-spacing: .18em; font-size: 12px; text-transform: uppercase; }
+    h1 { margin: 0 0 12px; font-size: clamp(28px, 4vw, 44px); letter-spacing: -.03em; }
+    header p { margin: 0; color: var(--muted); line-height: 1.7; max-width: 720px; }
+    code { padding: 2px 7px; border-radius: 7px; background: rgb(255 255 255 / 8%); font-size: .92em; }
+    .card {
+      margin-top: 26px; padding: 26px; border-radius: 24px;
+      background: var(--panel); border: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+    }
+    .card h2 { margin: 0 0 6px; font-size: 18px; }
+    .card p { margin: 0 0 22px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .stage { padding: 30px 22px; border-radius: 18px; }
+    .stage--light { background: radial-gradient(ellipse 40% 60% at 12% 10%, #ffd9e7, transparent 70%), radial-gradient(ellipse 44% 60% at 90% 14%, #cfe0ff, transparent 70%), radial-gradient(ellipse 50% 60% at 30% 100%, #d6f5d3, transparent 70%), #f6faf7; }
+    .stage--dark { background: radial-gradient(ellipse 40% 60% at 10% 10%, #21423a, transparent 70%), radial-gradient(ellipse 44% 60% at 90% 12%, #23324a, transparent 70%), radial-gradient(ellipse 50% 60% at 34% 100%, #1f3a2b, transparent 70%), #0b1512; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 22px; margin-top: 22px; }
+    .control { display: grid; gap: 8px; }
+    .control label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .control output { color: var(--text); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .chip {
+      padding: 8px 13px; border-radius: 999px; cursor: pointer;
+      border: 1px solid var(--line); background: rgb(255 255 255 / 6%); color: inherit; font: inherit; font-size: 13px;
+    }
+    .chip[aria-pressed="true"] { background: rgb(110 231 168 / 18%); border-color: rgb(110 231 168 / 45%); }
+    pre {
+      margin: 20px 0 0; padding: 18px 20px; border-radius: 14px; overflow: auto;
+      background: #07100c; border: 1px solid var(--line); color: #b9d9c7; font-size: 12.5px; line-height: 1.7;
+    }
+    footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">Liquid Glass Slider · v3</p>
+      <h1>一个可以直接引用的标准单元</h1>
+      <p>
+        本页只引入 <code>dist/liquid-glass-slider.css</code> 与 <code>dist/liquid-glass-slider.js</code>，
+        全部实例由 <code>LiquidGlassSlider.create()</code> 生成；材质、尺寸、动效全部通过 CSS 变量和 <code>config</code> 调整。
+      </p>
+    </header>
+
+    <section class="card">
+      <h2>1 · 默认（浅色，4 项 + 发布按钮）</h2>
+      <p>4 个导航项 + 中间按钮，使用默认动效与材质。</p>
+      <div class="stage stage--light"><div id="demo-light"></div></div>
+    </section>
+
+    <section class="card">
+      <h2>2 · 深色 + 自定义强调色</h2>
+      <p><code>theme: 'dark'</code>、<code>accent: '#6ee7a8'</code>，其余全部默认。</p>
+      <div class="stage stage--dark"><div id="demo-dark"></div></div>
+    </section>
+
+    <section class="card">
+      <h2>3 · 3 项、无按钮、紫色强调</h2>
+      <p>槽位数自动计算；<code>config: { lensSlots: 1.2 }</code> 让拖动时更窄一点。</p>
+      <div class="stage stage--dark"><div id="demo-compact"></div></div>
+    </section>
+
+    <section class="card">
+      <h2>4 · 运行时调参</h2>
+      <p>下面的滑杆直接改实例的 CSS 变量与 <code>config</code>，不需要重新创建组件。</p>
+      <div class="stage stage--dark"><div id="demo-tune"></div></div>
+      <div class="controls">
+        <div class="control">
+          <label for="strength">透镜强度 <output id="strength-out">26</output></label>
+          <input id="strength" type="range" min="8" max="60" step="1" value="26">
+        </div>
+        <div class="control">
+          <label for="depth">倒角深度 <output id="depth-out">6</output></label>
+          <input id="depth" type="range" min="2" max="24" step="1" value="6">
+        </div>
+        <div class="control">
+          <label for="cab">色散量 <output id="cab-out">2.2</output></label>
+          <input id="cab" type="range" min="0" max="8" step=".2" value="2.2">
+        </div>
+        <div class="control">
+          <label for="protrude">上下探出 (px) <output id="protrude-out">28</output></label>
+          <input id="protrude" type="range" min="8" max="40" step="1" value="28">
+        </div>
+        <div class="control">
+          <label for="slots">拖动宽度 (槽位) <output id="slots-out">1.38</output></label>
+          <input id="slots" type="range" min="1" max="2" step=".02" value="1.38">
+        </div>
+        <div class="control">
+          <label for="blur">边缘模糊 <output id="blur-out">0</output></label>
+          <input id="blur" type="range" min="0" max="4" step=".1" value="0">
+        </div>
+      </div>
+      <div class="row">
+        <button class="chip" type="button" data-accent="#6ee7a8" aria-pressed="true">薄荷</button>
+        <button class="chip" type="button" data-accent="#8fb8ff" aria-pressed="false">蓝色</button>
+        <button class="chip" type="button" data-accent="#f0a6ff" aria-pressed="false">紫色</button>
+      </div>
+      <pre><code>const nav = LiquidGlassSlider.create('#host', {
+  theme: 'dark',
+  items: [{ label: '首页', icon }, …],
+  action: { label: '发布', icon, onClick },
+  actionAt: 2,
+  config: { lensSlots: 1.38 },
+});
+
+// 运行时调参
+nav.element.style.setProperty('--glass-lens-strength', 30);
+nav.setConfig({ lensSlots: 1.5 });</code></pre>
+    </section>
+
+    <footer>组件库产物：dist/liquid-glass-slider.js · dist/liquid-glass-slider.css · dist/liquid-glass-slider.esm.js</footer>
+  </main>
+
+  <script src="../dist/liquid-glass-slider.js?v=3.0.0"></script>
+  <script>
+    const icons = {
+      home: '<path d="M3 12a3 3 0 0 1 1.4-2.55l10-6.3a3 3 0 0 1 3.2 0l10 6.3A3 3 0 0 1 29 12v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><rect x="14.5" y="15" width="3" height="9" rx="1.5" fill="white" fill-opacity=".7"/>',
+      digital: '<rect x="4" y="2" width="24" height="28" rx="3"/><rect x="12" y="23" width="8" height="2.8" rx="1.4" fill="white"/>',
+      discover: '<circle cx="16" cy="16" r="15"/><path d="m21.2 9.5-3 9-9 3 3-9Z" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>',
+      profile: '<circle cx="16" cy="9" r="7.5"/><path d="M3 30a2 2 0 0 1-2-2 9 9 0 0 1 9-8h12a9 9 0 0 1 9 8 2 2 0 0 1-2 2Z"/>',
+      plus: '<path d="M12 4v16M4 12h16"/>',
+    };
+    const standardItems = [
+      { label: '首页', icon: icons.home },
+      { label: '数码', icon: icons.digital },
+      { label: '发现', icon: icons.discover },
+      { label: '我的', icon: icons.profile },
+    ];
+    const make = (target, options) => LiquidGlassSlider.create(target, options);
+
+    make('#demo-light', {
+      theme: 'light',
+      items: standardItems,
+      action: { label: '发布', icon: icons.plus },
+      actionAt: 2,
+    });
+
+    make('#demo-dark', {
+      theme: 'dark',
+      accent: '#6ee7a8',
+      items: standardItems,
+      action: { label: '发布', icon: icons.plus },
+      actionAt: 2,
+    });
+
+    make('#demo-compact', {
+      theme: 'dark',
+      accent: '#c9a6ff',
+      items: standardItems.slice(0, 3),
+      config: { lensSlots: 1.2 },
+    });
+
+    const tunable = make('#demo-tune', {
+      theme: 'dark',
+      accent: '#6ee7a8',
+      items: standardItems,
+      action: { label: '发布', icon: icons.plus },
+      actionAt: 2,
+      config: { lensSlots: 1.38 },
+    });
+
+    const bind = (id, apply) => {
+      const input = document.getElementById(id);
+      const out = document.getElementById(id + '-out');
+      const run = () => {
+        const value = Number(input.value);
+        if (out) out.textContent = input.value;
+        apply(value);
+      };
+      input.addEventListener('input', run);
+      run();
+    };
+
+    const cssVar = (name) => (value) => tunable.element.style.setProperty(name, value);
+    bind('strength', cssVar('--glass-lens-strength'));
+    bind('depth', cssVar('--glass-lens-depth'));
+    bind('cab', cssVar('--glass-lens-cab'));
+    bind('blur', cssVar('--glass-lens-blur'));
+    bind('protrude', (value) => tunable.element.style.setProperty('--glass-lens-protrude', value + 'px'));
+    bind('slots', (value) => tunable.setConfig({ lensSlots: value }));
+
+    document.querySelectorAll('[data-accent]').forEach((button) => {
+      button.addEventListener('click', () => {
+        tunable.element.style.setProperty('--glass-accent', button.dataset.accent);
+        document.querySelectorAll('[data-accent]').forEach((other) => {
+          other.setAttribute('aria-pressed', String(other === button));
+        });
+      });
+    });
+  </script>
+</body>
+</html>

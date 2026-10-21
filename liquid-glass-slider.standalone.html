@@ -1,0 +1,1819 @@
+<!doctype html>
+<!--
+Liquid Glass Slider v3.0.0 · MIT License
+
+# Third-party notices / 第三方许可
+
+本项目实现的是 slider / 底部导航组件（布局、手势、弹簧、材质编排、API 等）。
+其中**部分位移贴图与三通道色散算法改编自** [nikdelvin/liquid-glass](https://github.com/nikdelvin/liquid-glass)，
+该算法以 MIT 许可发布；本项目没有直接搬运对方的组件目录，而是把所需部分整合进了 [`glass-filter.js`](./glass-filter.js)。
+
+分发本项目（包括 `dist/` 产物与单文件版）时，请保留下面的版权与许可声明。
+
+- Project: [nikdelvin/liquid-glass](https://github.com/nikdelvin/liquid-glass)
+- Revision: `49251869805a117db87c70998e3f7b83719c690e`
+- License: MIT, copyright (c) 2025 Nikita Stadnik
+- Adapted concept: displacement map + RGB three-channel displacement filter
+
+```
+MIT License
+
+Copyright (c) 2025 Nikita Stadnik
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 备注
+
+- 本项目自己的代码（`liquid-glass.js`、`glass-filter.js`、`glass-material.js`、CSS、示例页等）以 MIT 发布，见根目录 `LICENSE`。
+- 图标为手写 SVG 路径，演示背景为 CSS 渐变，未包含第三方图片或字体。
+- “Liquid Glass”“iOS” 仅用于描述视觉风格，本项目与 Apple 无任何关联，也未使用 Apple 的商标、图标或字体素材。
+
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Liquid Glass · 滑动导航</title>
+  <style>
+/* ---- 组件样式（dist/liquid-glass-slider.css） ---- */
+/*
+ * Liquid Glass 滑动导航 · 无需构建
+ * 底座与透镜的折射由 glass-material.js 生成；这里只描述材质、比例与光。
+ *
+ * 两种材质状态：
+ * - 静止：较暗的毛玻璃胶囊（.glass-slider__rest），选中项保持 accent 色；
+ * - 按下/拖动：清透的液态透镜（.glass-slider__thumb），会随拖动放大，
+ *   覆盖到的图标显示为选中色，松手后吸附到最近的选项并缩回。
+ *
+ * 图层（从下到上）：
+ * 0  底座折射与模糊（::before）
+ * 1  静止毛玻璃胶囊
+ * 2  导航文字与图标
+ * 3  底座边线（::after）
+ * 4  发布按钮 + 透镜内的选中色副本（.glass-slider__tint）
+ * 5  液态透镜（.glass-slider__thumb，按下/拖动时浮到最上）
+ */
+.glass-slider {
+  --glass-height: clamp(64px, 13vw, 132px);
+  --glass-padding: clamp(4px, .62vw, 6px);
+  --glass-radius: calc(var(--glass-height) / 2);
+  /* 选中胶囊正好占一个选项宽，居中于图标，两端槽位也不会探出底座。 */
+  --glass-thumb-width: 1;
+  --glass-thumb-inset: 0px;
+  --glass-thumb-radius: calc(var(--glass-height) / 2);
+  /* 拖动时透镜最多再放大多少：宽度 ×(1 + grow)，高度 ×(1 + rise)。 */
+  --glass-lens-grow: 1.5;
+  --glass-lens-rise: .6;
+  --glass-lens-protrude: 28px;
+  --press: 0;
+  --stretch: 1;
+  --squash: 1;
+  --lean: 0deg;
+  --drag-x: 0px;
+  --active-index: 0;
+  --fallback-x: 0%;
+  --glass-blur: 9px;
+  --glass-tint: rgb(255 255 255 / 10%);
+  --glass-edge: rgb(255 255 255 / 92%);
+  --glass-ink: #171a18;
+  --glass-accent: #0d995c;
+  --glass-icon-cutout: #fff;
+  --glass-selected: rgb(255 255 255 / 6%);
+  --glass-highlight: rgb(255 255 255 / 52%);
+  --glass-rest-tint: rgb(58 72 66 / 27%);
+  --glass-rest-edge: rgb(255 255 255 / 38%);
+  --glass-fallback: #eeeFef;
+  --glass-spring: cubic-bezier(.22, 1.35, .35, 1);
+  /* 布局与排版 */
+  --glass-max-width: 900px;
+  --glass-font: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  --glass-grid: repeat(var(--glass-slots, 5), minmax(0, 1fr));
+  --glass-border-width: 1px;
+  --glass-backdrop-saturate: 160%;
+  /* 底座外观 */
+  --glass-sheen: linear-gradient(160deg, rgb(255 255 255 / 12%), transparent 45%);
+  --glass-shadow: 0 16px 40px -20px rgb(26 42 33 / 22%),
+    inset 0 2px 1px rgb(255 255 255 / 95%),
+    inset 0 -1px 2px rgb(255 255 255 / 70%);
+  --glass-edge-border: 1px solid rgb(255 255 255 / 48%);
+  --glass-edge-highlight: inset 2px 0 2px rgb(255 255 255 / 70%);
+  /* 透镜 / 静止胶囊外观 */
+  --glass-thumb-bg: rgb(255 255 255 / 10%);
+  --glass-thumb-glow: inset 0 0 4px 0 rgb(250 250 250 / 50%);
+  --glass-thumb-shadow: 0 10px 24px -12px rgb(25 40 32 / 32%);
+  --glass-rest-blur: blur(5px) saturate(135%);
+  --glass-rest-shadow: inset 0 1px 0 rgb(255 255 255 / 46%),
+    inset 0 -2px 3px -1px rgb(0 0 0 / 10%),
+    0 2px 10px -4px rgb(20 32 25 / 30%);
+  --glass-tint-copy-scale: 1.04;
+  /* 选项排版 */
+  --glass-item-gap: clamp(5px, 1vw, 12px);
+  --glass-label-size: clamp(14px, 2.25vw, 24px);
+  --glass-label-weight: 650;
+  --glass-label-line-height: 1.15;
+  --glass-icon-size: clamp(26px, 4.8vw, 48px);
+  --glass-icon-transition: 400ms var(--glass-spring);
+  --glass-item-transition: color 200ms ease, transform 220ms ease;
+  --glass-focus-width: 3px;
+  --glass-focus-offset: -4px;
+  --glass-icon-active-scale: .9;
+  /* 中间按钮 */
+  --glass-action-width: 72%;
+  --glass-action-height: 68%;
+  --glass-action-min: 44px;
+  --glass-action-radius: calc(var(--glass-height) * .28);
+  --glass-action-color: #fff;
+  --glass-action-bg: radial-gradient(ellipse at 15% 0%, rgb(255 255 255 / 40%), transparent 65%),
+    linear-gradient(135deg, #38ac7c, #088b50);
+  --glass-action-icon-size: 48%;
+  --glass-action-stroke: 3.5;
+  --glass-action-active-scale: .91;
+  --glass-action-shadow: inset 0 1px 1px rgb(255 255 255 / 25%);
+  --glass-item-transition-fast: color 180ms ease;
+  --glass-action-transition: transform 300ms var(--glass-spring), filter 200ms ease;
+  --glass-hover-lift: -2px;
+  --glass-hover-brightness: 1.07;
+  --light-x: 26%;
+  --light-angle: -38deg;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--glass-grid);
+  align-items: stretch;
+  box-sizing: border-box;
+  width: min(100%, var(--glass-max-width));
+  min-width: 0;
+  height: var(--glass-height);
+  margin: 0;
+  padding: var(--glass-padding);
+  border: var(--glass-border-width) solid var(--glass-edge);
+  border-radius: var(--glass-radius);
+  color: var(--glass-ink);
+  background: transparent;
+  box-shadow: var(--glass-shadow);
+  font-family: var(--glass-font);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+/* 底座负责背景；最上层移动透镜另外采样文字、图标与发布按钮。 */
+.glass-slider::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 12%), transparent 45%),
+    var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
+  backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
+  pointer-events: none;
+}
+
+/* 玻璃边缘的高光，与模糊层分离。 */
+.glass-slider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: var(--glass-edge-border);
+  border-radius: inherit;
+  box-shadow: var(--glass-edge-highlight);
+  pointer-events: none;
+}
+
+/* 原生 radio 保留焦点、方向键和读屏支持。 */
+.glass-slider__input,
+.glass-slider__legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* JS 接管位移；无 JS 时用每项固定的百分比兜底，选中胶囊仍居中于图标。 */
+.glass-slider:has(.glass-slider__input[value="0"]:checked) { --active-index: 0; --fallback-x: 0%; }
+.glass-slider:has(.glass-slider__input[value="1"]:checked) { --active-index: 1; --fallback-x: 100%; }
+.glass-slider:has(.glass-slider__input[value="3"]:checked) { --active-index: 3; --fallback-x: 300%; }
+.glass-slider:has(.glass-slider__input[value="4"]:checked) { --active-index: 4; --fallback-x: 400%; }
+
+/* 液态透镜与静止胶囊共用几何，保证“液化 → 毛玻璃”只是材质的过渡。 */
+.glass-slider__thumb,
+.glass-slider__rest {
+  position: absolute;
+  z-index: 5;
+  top: calc(var(--glass-padding) + var(--glass-thumb-inset));
+  bottom: calc(var(--glass-padding) + var(--glass-thumb-inset));
+  left: var(--glass-padding);
+  width: calc((100% - var(--glass-padding) * 2) / var(--glass-slots, 5) * var(--glass-thumb-width));
+  box-sizing: border-box;
+  border-radius: var(--glass-thumb-radius);
+  transform:
+    translate3d(var(--drag-x, var(--fallback-x, 0%)), 0, 0)
+    scale(var(--stretch, 1), var(--squash, 1))
+    skewX(var(--lean, 0deg));
+  transform-origin: center;
+  pointer-events: none;
+}
+
+/* 液态透镜：按 vendor 组件 button 变体的材质（10% 白底 + 4px 内发光）。 */
+.glass-slider__thumb {
+  opacity: var(--press);
+  border: 0;
+  background: var(--glass-thumb-bg);
+  -webkit-backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  box-shadow: var(--glass-thumb-glow), var(--glass-thumb-shadow);
+}
+
+/* 静止选中层：较暗的毛玻璃 / smoked liquid glass。 */
+.glass-slider__rest {
+  z-index: 1;
+  border: 1px solid var(--glass-rest-edge);
+  background: var(--glass-rest-tint);
+  -webkit-backdrop-filter: var(--glass-rest-blur);
+  backdrop-filter: var(--glass-rest-blur);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 46%),
+    inset 0 -2px 3px -1px rgb(0 0 0 / 10%),
+    0 2px 10px -4px rgb(20 32 25 / 30%);
+  opacity: calc(1 - var(--press));
+  /* 静止胶囊用自己的位置变量，避免按下放大/回弹时被透镜的放大偏移带跑。 */
+  transform:
+    translate3d(var(--rest-x, var(--drag-x, var(--fallback-x, 0%))), 0, 0)
+    scale(var(--stretch, 1), var(--squash, 1))
+    skewX(var(--lean, 0deg));
+}
+
+/* 选中色副本：只在透镜轮廓内显示，随透镜一起淡入淡出，不会闪烁。 */
+.glass-slider__tint {
+  position: absolute;
+  inset: var(--glass-padding);
+  z-index: 4;
+  display: grid;
+  grid-template-columns: var(--glass-grid);
+  opacity: var(--press);
+  pointer-events: none;
+}
+
+/* 透镜边缘的高光/色散全部交给 vendor 的 displacement filter，不再手动画彩虹环。 */
+
+.glass-slider__item {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--glass-item-gap);
+  min-width: 0;
+  border-radius: var(--glass-thumb-radius);
+  color: inherit;
+  font-size: var(--glass-label-size);
+  font-weight: var(--glass-label-weight);
+  line-height: var(--glass-label-line-height);
+  cursor: pointer;
+  transition: var(--glass-item-transition);
+  transform: translateY(var(--item-lift, 0px)) scale(var(--item-scale, 1));
+}
+
+.glass-slider__item svg {
+  display: block;
+  width: var(--glass-icon-size);
+  height: var(--glass-icon-size);
+  flex: none;
+  fill: currentColor;
+  transition: transform var(--glass-icon-transition);
+}
+
+.glass-slider__item svg [fill="white"] { fill: var(--glass-icon-cutout); }
+.glass-slider__item svg [stroke="white"] { stroke: var(--glass-icon-cutout); }
+
+.glass-slider__input:checked + .glass-slider__item {
+  color: var(--glass-accent);
+  /* 选中瞬间直接到位，避免出现“未选中色 → 选中色”的过渡闪烁。 */
+  transition: none;
+}
+
+/* data-covered 只用于放大与测试，选中色由透镜内副本按裁剪比例呈现。 */
+.glass-slider__tint .glass-slider__item {
+  color: var(--glass-accent);
+  transform: translateY(var(--item-lift, 0px)) scale(calc(var(--item-scale, 1) * var(--glass-tint-copy-scale)));
+}
+
+/* 按住/拖动期间：真实图标回到未选中色，选中色只在透镜覆盖的区域内显示。 */
+.glass-slider[data-gesture] > .glass-slider__item,
+.glass-slider[data-gesture] > .glass-slider__input:checked + .glass-slider__item {
+  color: var(--glass-ink);
+  transition: none;
+}
+
+/* 只有键盘操作才显示焦点环；鼠标/触摸拖动后不出现绿色描边。 */
+html[data-input="keyboard"] .glass-slider__input:focus-visible + .glass-slider__item,
+html[data-input="keyboard"] .glass-slider__action:focus-visible {
+  outline: 3px solid var(--glass-accent);
+  outline-offset: -4px;
+}
+
+.glass-slider__item:active svg { transform: scale(var(--glass-icon-active-scale)); }
+
+/* 中间的“+”是独立操作，不参与四个导航项的选择。 */
+.glass-slider__action {
+  position: relative;
+  z-index: 4;
+  place-self: center;
+  display: grid;
+  place-items: center;
+  width: var(--glass-action-width);
+  height: var(--glass-action-height);
+  min-width: var(--glass-action-min);
+  min-height: var(--glass-action-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--glass-action-radius);
+  color: var(--glass-action-color);
+  background: var(--glass-action-bg);
+  box-shadow: var(--glass-action-shadow);
+  cursor: pointer;
+  transition: var(--glass-action-transition);
+}
+
+.glass-slider__action svg {
+  width: var(--glass-action-icon-size);
+  height: var(--glass-action-icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--glass-action-stroke);
+  stroke-linecap: round;
+}
+
+.glass-slider__action:active { transform: scale(var(--glass-action-active-scale)); }
+
+.glass-slider[data-dragging] { cursor: grabbing; }
+.glass-slider[data-dragging] .glass-slider__item { cursor: grabbing; }
+.glass-slider[data-enhanced] .glass-slider__thumb,
+.glass-slider[data-enhanced] .glass-slider__rest { transition: none; }
+.glass-slider[data-enhanced] .glass-slider__item { transition: var(--glass-item-transition-fast); }
+.glass-slider[data-interacting] .glass-slider__item { transition: none; }
+
+@media (hover: hover) {
+  .glass-slider__item:hover svg { transform: translateY(var(--glass-hover-lift)); }
+  .glass-slider__action:hover { filter: brightness(var(--glass-hover-brightness)); }
+}
+
+.glass-slider[data-theme="dark"] {
+  --glass-tint: rgb(34 42 38 / 26%);
+  --glass-edge: rgb(255 255 255 / 30%);
+  --glass-ink: #f3f7f4;
+  --glass-accent: #69e5a5;
+  --glass-icon-cutout: #1c2b22;
+  --glass-selected: rgb(224 255 238 / 5%);
+  --glass-highlight: rgb(255 255 255 / 22%);
+  --glass-rest-tint: rgb(255 255 255 / 13%);
+  --glass-rest-edge: rgb(255 255 255 / 18%);
+  --glass-fallback: #29372f;
+  --glass-shadow: 0 18px 44px -22px rgb(0 0 0 / 55%),
+    inset 0 1px 1px rgb(255 255 255 / 10%),
+    inset 0 -1px 2px rgb(0 0 0 / 30%);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-slider::before { background: var(--glass-fallback); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-slider::before {
+    background: var(--glass-fallback);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* 不透明的选中层放回内容下方，避免遮住标签。 */
+  .glass-slider__thumb { display: none; }
+  .glass-slider__rest { opacity: 1; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass-slider__tint { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-slider *,
+  .glass-slider *::before,
+  .glass-slider *::after { transition: none !important; }
+  .glass-slider__thumb, .glass-slider__rest { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .glass-slider { border: 2px solid ButtonText; }
+  .glass-slider::before,
+  .glass-slider::after,
+  .glass-slider__thumb,
+  .glass-slider__rest,
+  .glass-slider__tint { display: none; }
+  .glass-slider__input:checked + .glass-slider__item {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+  .glass-slider__action { border: 2px solid ButtonText; }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* vendor 组件没有额外的描边层，边缘感由 inset 4px 内发光提供。 */
+
+
+
+
+
+
+
+/* ---- 预览页样式（preview.css） ---- */
+/* 仅用于展示页，不是组件依赖。 */
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #202b25;
+  background: #f7f8f7;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { font: inherit; }
+a { color: inherit; text-decoration: none; }
+button:focus-visible, a:focus-visible { outline: 2px solid #0d995c; outline-offset: 5px; }
+.preview { width: min(1160px, 100%); margin: auto; padding: 38px 48px 24px; }
+.preview__header { display: flex; justify-content: space-between; align-items: center; }
+.wordmark { display: inline-flex; align-items: center; gap: 11px; font-size: 11px; font-weight: 650; letter-spacing: .15em; }
+.wordmark__symbol { width: 23px; height: 23px; border: 1px solid #7caa92; border-radius: 50%; box-shadow: inset 5px 0 6px #d2e9dc, 4px 0 0 -1px #f7f8f7, 5px 0 0 #7caa92; }
+.edition { font: 11px "SFMono-Regular", Consolas, monospace; letter-spacing: .12em; color: #7a857e; }
+.intro { margin-top: 75px; text-align: center; }
+.eyebrow { color: #0d995c; font: 11px "SFMono-Regular", Consolas, monospace; letter-spacing: .24em; }
+h1 { margin: 19px 0 17px; font-size: clamp(29px, 4vw, 48px); font-weight: 600; letter-spacing: -.04em; line-height: 1.3; }
+h1 span { color: #88948c; }
+.intro__description { margin: 0; font-size: 13px; color: #7a857e; line-height: 1.9; }
+.theme-switch { display: inline-flex; padding: 3px; margin-top: 27px; background: #e8ede9; border: 1px solid #e3e8e4; border-radius: 99px; }
+.theme-switch button { border: 0; color: #7a857e; background: transparent; padding: 7px 23px; border-radius: inherit; font-size: 12px; cursor: pointer; }
+.theme-switch button[aria-pressed="true"] { color: #25382c; background: #fff; box-shadow: 0 1px 3px #243b2e12; }
+.stage { position: relative; margin-top: 43px; border: 1px solid #e5e9e6; border-radius: 26px; background: #edf0ee; overflow: hidden; }
+.stage__background { height: 290px; overflow: hidden; padding: 32px 42px; display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(ellipse 42% 55% at 12% 8%, #ffd9e7, transparent 70%), radial-gradient(ellipse 40% 50% at 88% 12%, #cfe0ff, transparent 70%), radial-gradient(ellipse 46% 60% at 28% 98%, #d6f5d3, transparent 70%), radial-gradient(ellipse 40% 55% at 96% 90%, #fff0c4, transparent 70%), linear-gradient(120deg, #fbfdff, #f1f7f0); }
+.ghost-line { color: #b9bfba; font-size: clamp(20px, 3.5vw, 37px); font-weight: 650; letter-spacing: .03em; white-space: nowrap; }
+.ghost-line--green { color: #46b07c; transform: rotate(-2deg); }
+.ghost-line--last { color: #c2c9c4; }
+.stage__component { position: absolute; inset: 0 28px 45px; display: grid; place-items: center; }
+.stage__caption { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 17px 24px; font-size: 11px; color: #7a857e; border-top: 1px solid #dfe5e0; background: #f6f8f6; }
+.stage__caption > span:first-child { display: flex; align-items: center; gap: 7px; }
+.status-dot { width: 5px; height: 5px; border-radius: 50%; background: #0d995c; }
+.details { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 35px; margin: 43px 18px 0; }
+.detail__index { font-size: 10px; color: #99a19c; letter-spacing: .1em; }
+h2 { font-size: 15px; margin: 9px 0; font-weight: 550; }
+.details p { margin: 0; font-size: 11px; color: #7a857e; line-height: 1.8; }
+.preview__footer { border-top: 1px solid #e2e7e3; margin-top: 42px; padding-top: 20px; display: flex; justify-content: space-between; gap: 12px; font-size: 10px; color: #929b95; }
+.preview__footer a { color: #0d995c; }
+.toast { position: fixed; z-index: 5; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; transform: translate(-50%, 12px); padding: 12px 20px; border-radius: 18px; color: #fff; background: #1f3b2deb; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 180ms, transform 180ms; white-space: nowrap; }
+.toast[data-visible] { opacity: 1; transform: translate(-50%, 0); }
+body[data-theme="dark"] .stage { border-color: #46554c; }
+body[data-theme="dark"] .stage__background { background: radial-gradient(ellipse at 15% 5%, #344c3f, transparent 65%), linear-gradient(120deg, #202f27, #18241e); }
+body[data-theme="dark"] .ghost-line { color: #607b6a; }
+body[data-theme="dark"] .ghost-line--green { color: #86a792; }
+body[data-theme="dark"] .stage__caption { background: #1c2b22; border-color: #36463c; color: #a6b8ac; }
+@media (max-width: 600px) {
+  .preview { padding: 25px 18px 24px; }
+  .intro { margin-top: 56px; }
+  .intro__description { max-width: 260px; margin-inline: auto; font-size: 12px; }
+  .stage { margin-top: 32px; border-radius: 20px; }
+  .stage__background { height: 225px; padding: 28px 15px; }
+  .stage__component { left: 9px; right: 9px; }
+  .stage__caption { padding: 14px 15px; font-size: 10px; }
+  .details { gap: 19px; margin: 30px 2px 0; grid-template-columns: 1fr; }
+  .details > div { display: grid; grid-template-columns: 40px 1fr; align-items: baseline; column-gap: 10px; }
+  .details h2 { margin: 0 0 4px; font-size: 14px; }
+  .details p { grid-column: 2; }
+  .preview__footer { margin-top: 30px; font-size: 9px; }
+}
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+
+  </style>
+</head>
+<body>
+  <main class="preview">
+    <header class="preview__header">
+      <a class="wordmark" href="#" aria-label="Liquid Glass 示例首页">
+        <span class="wordmark__symbol" aria-hidden="true"></span> INTERFACE STUDY
+      </a>
+      <span class="edition">CSS / 01</span>
+    </header>
+
+    <section class="intro" aria-labelledby="title">
+      <p class="eyebrow">LIQUID GLASS</p>
+      <h1 id="title">指尖之下，<span>轻盈流动。</span></h1>
+      <p class="intro__description">半透明的玻璃，柔和的光。按住时玻璃四周等比放大；拖动会横向展开，松手带惯性回弹并吸附到最近的选项。</p>
+      <div class="theme-switch" role="group" aria-label="预览背景">
+        <button type="button" data-preview-theme="light" aria-pressed="true">浅色</button>
+        <button type="button" data-preview-theme="dark" aria-pressed="false">深色</button>
+      </div>
+    </section>
+
+    <section class="stage" aria-label="交互演示">
+      <div class="stage__background" aria-hidden="true">
+        <div class="ghost-line ghost-line--green">#发现生活里的小美好</div>
+        <div class="ghost-line">让喜欢的事物，在这里相遇。</div>
+        <div class="ghost-line">感受微风、阳光，和每一个日常。</div>
+        <div class="ghost-line ghost-line--last">记录此刻，也发现下一刻。</div>
+      </div>
+      <div class="stage__component">
+        <!-- 复制此 fieldset 和 liquid-glass.css，即可获得纯 CSS 版本。 -->
+        <fieldset class="glass-slider" data-theme="light">
+          <legend class="glass-slider__legend">底部导航</legend>
+          <span class="glass-slider__rest" aria-hidden="true"></span>
+          <span class="glass-slider__thumb" aria-hidden="true"></span>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-home" value="0" checked>
+          <label class="glass-slider__item" for="nav-home">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M3 12a3 3 0 0 1 1.4-2.55l10-6.3a3 3 0 0 1 3.2 0l10 6.3A3 3 0 0 1 29 12v16a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+              <rect x="14.5" y="15" width="3" height="9" rx="1.5" fill="white" fill-opacity=".7"/>
+            </svg>
+            <span>首页</span>
+          </label>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-digital" value="1">
+          <label class="glass-slider__item" for="nav-digital">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="4" y="2" width="24" height="28" rx="3"/>
+              <rect x="12" y="23" width="8" height="2.8" rx="1.4" fill="white"/>
+            </svg>
+            <span>数码</span>
+          </label>
+
+          <button class="glass-slider__action" type="button" aria-label="发布新内容">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+          </button>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-discover" value="3">
+          <label class="glass-slider__item" for="nav-discover">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="15"/>
+              <path d="m21.2 9.5-3 9-9 3 3-9Z" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round"/>
+            </svg>
+            <span>发现</span>
+          </label>
+
+          <input class="glass-slider__input" type="radio" name="navigation"
+            id="nav-profile" value="4">
+          <label class="glass-slider__item" for="nav-profile">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="9" r="7.5"/>
+              <path d="M3 30a2 2 0 0 1-2-2 9 9 0 0 1 9-8h12a9 9 0 0 1 9 8 2 2 0 0 1-2 2Z"/>
+            </svg>
+            <span>我的</span>
+          </label>
+        </fieldset>
+      </div>
+      <div class="stage__caption">
+        <span><span class="status-dot"></span><span id="selection-status">当前：首页</span></span>
+        <span>点击切换 · 按住拖动放大</span>
+      </div>
+    </section>
+
+    <section class="details" aria-label="组件特性">
+      <div><span class="detail__index">材质</span><h2>看得见的通透</h2><p>松手后，液态玻璃沉为一枚较暗的毛玻璃胶囊。</p></div>
+      <div><span class="detail__index">动效</span><h2>跟得上的手感</h2><p>拖动时玻璃放大、拉伸，松手带惯性回弹并吸附。</p></div>
+      <div><span class="detail__index">使用</span><h2>一个标准单元</h2><p>自动挂载，也可按需 mount / refresh / destroy。</p></div>
+    </section>
+
+    <footer class="preview__footer">
+      <span>基于参考图制作的 Web 视觉近似</span>
+      <span>基于 SVG 位移滤镜的液态玻璃</span>
+    </footer>
+  </main>
+  <div class="toast" role="status" aria-live="polite"></div>
+  <script>
+/* ---- 组件 + 滤镜（dist/liquid-glass-slider.js） ---- */
+/*!
+ * Liquid Glass Slider v3.0.0
+ * MIT License · https://github.com/<your-name>/liquid-glass-slider
+ *
+ * 位移贴图/三通道色散算法改编自 nikdelvin/liquid-glass (MIT, © 2025 Nikita Stadnik),
+ * 完整许可见 dist/LICENSE.txt 与 THIRD_PARTY_NOTICES.md。
+ */
+/* ---- glass-filter.js ---- */
+/*
+ * 位移滤镜生成器（本项目的 SVG 折射底层）
+ *
+ * 说明：
+ * - 本项目实现的是 slider/导航组件本身（布局、手势、弹簧、材质编排等）；
+ * - 其中的“位移贴图 + 三通道色散”算法改编自开源项目 nikdelvin/liquid-glass（MIT）。
+ * - 上游版权与许可全文见 THIRD_PARTY_NOTICES.md；分发时请保留该声明。
+ *
+ * API：window.LiquidGlassFilter.getDisplacementFilter({ width, height, radius, depth, strength, chromaticAberration })
+ */
+(() => {
+  const getDisplacementMap = ({
+    height,
+    width,
+    radius,
+    depth,
+  }) =>
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(`<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <style>
+        .mix { mix-blend-mode: screen; }
+    </style>
+    <defs>
+        <linearGradient
+          id="Y"
+          x1="0"
+          x2="0"
+          y1="${Math.ceil((radius / height) * 15)}%"
+          y2="${Math.floor(100 - (radius / height) * 15)}%">
+            <stop offset="0%" stop-color="#0F0" />
+            <stop offset="100%" stop-color="#000" />
+        </linearGradient>
+        <linearGradient
+          id="X"
+          x1="${Math.ceil((radius / width) * 15)}%"
+          x2="${Math.floor(100 - (radius / width) * 15)}%"
+          y1="0"
+          y2="0">
+            <stop offset="0%" stop-color="#F00" />
+            <stop offset="100%" stop-color="#000" />
+        </linearGradient>
+    </defs>
+
+    <rect x="0" y="0" height="${height}" width="${width}" fill="#808080" />
+    <g filter="blur(2px)">
+      <rect x="0" y="0" height="${height}" width="${width}" fill="#000080" />
+      <rect
+          x="0"
+          y="0"
+          height="${height}"
+          width="${width}"
+          fill="url(#Y)"
+          class="mix"
+      />
+      <rect
+          x="0"
+          y="0"
+          height="${height}"
+          width="${width}"
+          fill="url(#X)"
+          class="mix"
+      />
+      <rect
+          x="${depth}"
+          y="${depth}"
+          height="${height - 2 * depth}"
+          width="${width - 2 * depth}"
+          fill="#808080"
+          rx="${radius}"
+          ry="${radius}"
+          filter="blur(${depth}px)"
+      />
+    </g>
+</svg>`);
+
+  /**
+   * 生成一段内联 SVG 滤镜（data URL + fragment id）。
+   * 三通道位移量：R = strength + 2×cab，G = strength + 1×cab，B = strength。
+   */
+  const getDisplacementFilter = ({
+    height,
+    width,
+    radius,
+    depth,
+    strength = 100,
+    chromaticAberration = 0,
+  }) =>
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(`<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <filter id="displace" color-interpolation-filters="sRGB">
+            <feImage x="0" y="0" height="${height}" width="${width}" href="${getDisplacementMap(
+              {
+                height,
+                width,
+                radius,
+                depth,
+              },
+            )}" result="displacementMap" />
+            <feDisplacementMap
+                transform-origin="center"
+                in="SourceGraphic"
+                in2="displacementMap"
+                scale="${strength + chromaticAberration * 2}"
+                xChannelSelector="R"
+                yChannelSelector="G"
+            />
+            <feColorMatrix
+            type="matrix"
+            values="1 0 0 0 0
+                    0 0 0 0 0
+                    0 0 0 0 0
+                    0 0 0 1 0"
+            result="displacedR"
+                    />
+            <feDisplacementMap
+                in="SourceGraphic"
+                in2="displacementMap"
+                scale="${strength + chromaticAberration}"
+                xChannelSelector="R"
+                yChannelSelector="G"
+            />
+            <feColorMatrix
+            type="matrix"
+            values="0 0 0 0 0
+                    0 1 0 0 0
+                    0 0 0 0 0
+                    0 0 0 1 0"
+            result="displacedG"
+                    />
+            <feDisplacementMap
+                    in="SourceGraphic"
+                    in2="displacementMap"
+                    scale="${strength}"
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                />
+                <feColorMatrix
+                type="matrix"
+                values="0 0 0 0 0
+                        0 0 0 0 0
+                        0 0 1 0 0
+                        0 0 0 1 0"
+                result="displacedB"
+                        />
+              <feBlend in="displacedR" in2="displacedG" mode="screen"/>
+              <feBlend in2="displacedB" mode="screen"/>
+        </filter>
+    </defs>
+</svg>`) +
+    "#displace";
+
+  window.LiquidGlassFilter = Object.freeze({ getDisplacementMap, getDisplacementFilter });
+})();
+
+
+/* ---- glass-material.js ---- */
+/*
+ * 把 glass-filter.js 生成的 SVG 位移滤镜接入普通 DOM。
+ * 位移贴图/三通道色散算法改编自 nikdelvin/liquid-glass（MIT），许可见 THIRD_PARTY_NOTICES.md。
+ * 每个实例用独立 id；静止时复用贴图，透镜尺寸变化时按新尺寸重建。
+ *
+ * 强度约定（参考 iOS 26 观感实测值折算）：
+ * - 底座：弱折射，只让边缘轻微弯折背景；
+ * - 透镜：静息 8，按下 +10，速度最多 +6；色散随位移同步增大（≈2px 量级）。
+ */
+(() => {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "0");
+  svg.setAttribute("height", "0");
+  svg.style.cssText = "position:absolute;pointer-events:none;overflow:hidden";
+  const defs = document.createElementNS(ns, "defs");
+  svg.append(defs);
+  document.body.append(svg);
+  let serial = 0;
+
+  const supportsURL = CSS.supports("backdrop-filter", 'url("#test")');
+  // WebKit 部分版本接受语法但不渲染 URL 背景滤镜，保留上游 Safari 降级。
+  const webkitOnly = /AppleWebKit/.test(navigator.userAgent) &&
+    !/Chrome\/|Chromium\/|Edg\//.test(navigator.userAgent);
+  const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)");
+
+  window.createLiquidGlassMaterial = (slider, thumb) => {
+    const id = ++serial;
+    const layers = [
+      { element: slider, variable: "--glass-refraction", id: `lg-base-${id}`,
+        strength: 18, depth: 9, cab: .5, blur: 3,
+        node: null, effect: "", key: "" },
+      { element: thumb, variable: "--thumb-refraction", id: `lg-thumb-${id}`,
+        strength: 34, depth: 8, cab: 1.5, blur: 0,
+        node: null, effect: "", key: "" },
+    ];
+    let movingLayer = null;
+    let lastStrength = -1;
+    let enabled = false;
+    let refractionScale = 1;
+    let filterValue = "";
+    let lensSize = null;
+
+    let lensScale = 1;
+    // 透镜/底座的滤镜参数都可以用 CSS 变量覆盖，便于当成库复用时统一调参。
+    const readNum = (name, fallback) => {
+      const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const applyStrength = (strength, cabPx) => {
+      if (!movingLayer || !Number.isFinite(strength)) return;
+      if (Math.abs(lastStrength - strength) < .2) return;
+      lastStrength = strength;
+      // 沿用 vendor 的三通道结构：R/G/B 的 scale 依次错开 2×cab、1×cab、0，越靠边色散越明显。
+      const offset = Number.isFinite(cabPx) ? cabPx : 0;
+      movingLayer.forEach((node, index) => {
+        const amount = strength + (2 - index) * offset;
+        if (Number.isFinite(amount)) node.setAttribute("scale", amount.toFixed(2));
+      });
+    };
+
+    const measureLayer = (index) => {
+      if (index === 1 && lensSize) return lensSize;
+      const layer = layers[index];
+      const width = layer.element.offsetWidth;
+      const height = layer.element.offsetHeight;
+      const radius = Math.min(
+        width / 2,
+        height / 2,
+        parseFloat(getComputedStyle(layer.element).borderTopLeftRadius) || height / 2
+      );
+      return { width, height, radius };
+    };
+
+    const apply = () => {
+      enabled = supportsURL && !webkitOnly && (!reducedTransparency.matches || slider.hasAttribute("data-glass-allow-transparency"));
+      slider.dataset.material = enabled ? "svg-refraction" : "frosted-fallback";
+      if (!enabled) {
+        layers.forEach((layer) => layer.element.style.removeProperty(layer.variable));
+        movingLayer = null;
+        filterValue = "";
+        return;
+      }
+      layers.forEach((layer, index) => {
+        const size = measureLayer(index);
+        if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) return;
+        // vendor 结构 + 参考图的观感；所有数值都可以被 CSS 变量覆盖。
+        const strength = index === 1
+          ? readNum('--glass-lens-strength', 26)
+          : readNum('--glass-base-strength', layer.strength) * (size.height / 144);
+        const depth = index === 1
+          ? readNum('--glass-lens-depth', 6)
+          : readNum('--glass-base-depth', layer.depth) * (size.height / 144);
+        const cab = index === 1
+          ? readNum('--glass-lens-cab', 2.2)
+          : readNum('--glass-base-cab', layer.cab) * (size.height / 144);
+        const blur = index === 1 ? readNum('--glass-lens-blur', layer.blur) : layer.blur;
+        const brightness = index === 1
+          ? readNum('--glass-lens-brightness', 1.1)
+          : readNum('--glass-base-brightness', 1.03);
+        const saturate = index === 1
+          ? readNum('--glass-lens-saturate', 1.5)
+          : readNum('--glass-base-saturate', 1.3);
+        const key = [size.width.toFixed(1), size.height.toFixed(1), size.radius.toFixed(1),
+          strength.toFixed(2), depth.toFixed(2), cab.toFixed(2),
+          blur.toFixed(2), brightness.toFixed(2), saturate.toFixed(2)].join("|");
+        if (layer.key === key && layer.node && document.getElementById(layer.id)) {
+          layer.element.style.setProperty(layer.variable, layer.effect);
+          return;
+        }
+        layer.key = key;
+        if (index === 1) refractionScale = Math.min(1, size.height / 124);
+
+        const url = window.LiquidGlassFilter.getDisplacementFilter({
+          ...size,
+          depth,
+          strength,
+          chromaticAberration: cab,
+        });
+        // 解包库生成的 data URL：保留其节点，便于逐帧调整三通道强度。
+        const source = decodeURIComponent(url.slice(url.indexOf(",") + 1, url.lastIndexOf("#")));
+        const documentSVG = new DOMParser().parseFromString(source, "image/svg+xml");
+        const filter = document.importNode(documentSVG.querySelector("filter"), true);
+        filter.id = layer.id;
+        const previous = document.getElementById(layer.id);
+        if (previous) previous.replaceWith(filter);
+        else defs.append(filter);
+        layer.node = filter;
+        layer.effect = index === 1
+          ? `blur(${blur / 2}px) url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`
+          : `url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`;
+        layer.element.style.setProperty(layer.variable, layer.effect);
+        if (index === 1) {
+          movingLayer = [...filter.querySelectorAll("feDisplacementMap")];
+          filterValue = layer.effect;
+        }
+      });
+      lastStrength = -1;
+      // 完全沿用 vendor 生成的位移与三通道色散，不再逐帧改写 scale。
+    };
+
+    const resize = () => {
+      lensSize = null;
+      apply();
+    };
+
+    // 拖动放大时调用：按当前 layout 尺寸重建透镜贴图，保持真实的边缘折射。
+    const resizeLens = (width, height) => {
+      lensSize = { width, height, radius: height / 2 };
+      apply();
+    };
+
+    const update = () => {};
+
+    reducedTransparency.addEventListener("change", resize);
+    return {
+      resize,
+      resizeLens,
+      update,
+      get filter() { return enabled ? filterValue : ""; },
+    };
+  };
+})();
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ---- liquid-glass.js ---- */
+/*
+ * Liquid Glass 滑动导航 · 标准单元
+ *
+ * 零配置：引入 liquid-glass.css、glass-filter.js、glass-material.js、liquid-glass.js 后，
+ * 所有 .glass-slider 会自动挂载。
+ *
+ * 显式使用：
+ *   const instance = window.LiquidGlassSlider.mount(element);
+ *   instance.refresh();   // 容器尺寸/主题变化后重新量测
+ *   instance.destroy();   // 移除事件与生成的副本
+ *
+ * 可调（CSS 变量，单位都是倍数）：
+ *   --glass-lens-grow: 拖动时透镜最多放大到基础宽度的 1 + grow × 该值 倍（默认约 1.5 个选项宽）；
+ *   --glass-lens-rise: 拖动时透镜最多放大到基础高度的 (1 + grow × 该值)。
+ *
+ * 动效：
+ * - 拖动：透镜跟手（弹簧）、随拖动距离放大（最多盖住相邻两个选项），速度驱动横向拉伸；
+ * - 松手：保留速度冲过目标槽位再回弹，同时透镜缩回并吸附到最近选项；
+ * - 液态 → 毛玻璃：透镜淡出、较暗的毛玻璃胶囊淡入，只换材质不跳位置；
+ * - 被透镜盖住的图标显示为选中色，选中项颜色全程不闪。
+ */
+(() => {
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+  // 最近一次输入方式：只有键盘聚焦才显示焦点环。
+  const html = document.documentElement;
+  html.dataset.input = 'keyboard';
+  addEventListener('keydown', () => { html.dataset.input = 'keyboard'; }, true);
+  addEventListener('pointerdown', () => { html.dataset.input = 'pointer'; }, true);
+
+  // 所有动效/交互常量集中在这里，实例可以通过 data-glass-config 覆盖（create() 的 config 选项）。
+  const DEFAULT_CONFIG = {
+    lensSlots: 1.38,        // 拖动时透镜宽度（几个槽位）
+    coverThreshold: .85,    // 距透镜中心多少槽位内算“被覆盖”
+    pressThreshold: .2,     // 按下多少后才显示覆盖色
+    magnify: .1,            // 图标最大放大比例
+    magnifyLift: 2,         // 放大时的上移 px
+    magnifyReach: { width: .9, slot: .75 }, // 放大影响半径（基础宽 / 槽位）
+    magnifyEnergy: .9,      // 果冻回弹参与放大的权重
+    dragThreshold: 4,       // 判定为拖动的位移 px
+    verticalLock: 8,        // 垂直滑动多少 px 后取消手势
+    lightLerp: .18,         // 鼠标光斑跟随速度
+    substeps: 6,            // 弹簧积分子步
+    maxFrameDt: .032,       // 单帧最大步长（秒）
+    speedRef: 6.5,          // 速度归一化参考（槽位）
+    speedClamp: 1.15,       // 归一化速度上限
+    signedRef: 5,           // 方向形变参考（槽位）
+    jumpRef: 3,             // 点击跳转形变参考（槽位）
+    respectReducedMotion: false, // true 时切到减少动态效果会直接跳变
+    ignoreReducedTransparency: false, // true 时即使系统要求降低透明度也保留折射
+    settled: {
+      position: .3, velocity: 1.5, pressV: .05, growV: .05, expandV: .05,
+      bounce: .01, bounceV: .1, grow: .003, expand: .003,
+      pressHigh: .995, pressLow: .005,
+      restPress: .04, restV: 2, restBounce: .02, restX: .5,
+    },
+    restSlack: .25,         // 回弹时静止胶囊允许越界（槽位）
+    overshoot: .08,         // 透镜允许越出横幅（占轨道宽度比例）
+    squashLeft: .17,        // 左移时上下拉伸
+    squashRight: .15,       // 右移时上下压缩
+    lean: 1.2,              // 速度倾斜角度
+    surge: .12,             // 前冲位移比例
+    settleSquashRight: .07, // 点击右跳时的压缩
+    settleSquashLeft: .09,  // 点击左跳时的拉伸
+    inertia: { projectX: .16, projectV: .12, kick: .35, bounce: 3, maxKick: 14 },
+    drag: { stiffness: 900, damping: 52 },
+    settle: { stiffness: 260, damping: 19, zetaMin: .38, zetaSlope: 3.2, zetaMax: .92 },
+    pressDown: { stiffness: 760, damping: 46 },
+    pressUp: { stiffness: 260, damping: 24 },
+    growOut: { stiffness: 300, damping: 24 },
+    growBack: { stiffness: 520, damping: 34 },
+    expandOut: { stiffness: 320, damping: 28 },
+    expandBack: { stiffness: 480, damping: 32 },
+    bounce: { stiffness: 200, damping: 11, impulse: 3 },
+  };
+
+  const readConfig = (slider) => {
+    let custom = {};
+    try {
+      custom = JSON.parse(slider.dataset.glassConfig || '{}') || {};
+    } catch {
+      custom = {};
+    }
+    const config = { ...DEFAULT_CONFIG, ...custom };
+    for (const key of [
+      'drag', 'settle', 'pressDown', 'pressUp', 'growOut', 'growBack',
+      'expandOut', 'expandBack', 'bounce', 'inertia', 'magnifyReach', 'settled',
+    ]) {
+      config[key] = { ...DEFAULT_CONFIG[key], ...(custom[key] || {}) };
+    }
+    return config;
+  };
+
+  const instances = new Set();
+
+  function mount(slider) {
+    if (slider.dataset.liquidGlass === 'mounted') return null;
+    slider.dataset.liquidGlass = 'mounted';
+
+    const inputs = [...slider.querySelectorAll(':scope > .glass-slider__input')];
+    const items = [...slider.querySelectorAll(':scope > .glass-slider__item')];
+    const thumb = slider.querySelector('.glass-slider__thumb');
+    const material = window.createLiquidGlassMaterial?.(slider, thumb);
+    const slots = inputs.map((input) => Number(input.value));
+    const slotCount = Math.max(...slots) + 1;
+    let config = readConfig(slider);
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+    // 选中色副本：只复制选项（不复制“+”按钮），按槽位显式落列，裁到透镜轮廓内。
+    const tint = document.createElement('div');
+    tint.className = 'glass-slider__tint';
+    tint.setAttribute('aria-hidden', 'true');
+    tint.inert = true;
+    const tinted = new Map();
+    items.forEach((item, index) => {
+      const copy = document.createElement('div');
+      copy.className = item.className;
+      copy.innerHTML = item.innerHTML;
+      copy.style.gridColumn = String(slots[index] + 1);
+      tint.append(copy);
+      tinted.set(item, copy);
+    });
+    slider.append(tint);
+
+    const selectedSlot = () => Number(inputs.find((input) => input.checked)?.value ?? 0);
+
+    let step = 1;
+    let trackWidth = 1;
+    let trackHeight = 1;
+    let baseWidth = 1;
+    let baseHeight = 1;
+
+    let maxGrow = 1.5;
+    let maxRise = .6;
+    let padTop = 0;
+    let padLeft = 0;
+
+    let x = 0;
+    let vx = 0;
+    let target = 0;
+    let press = 0;
+    let vPress = 0;
+    let grow = 0;
+    let vGrow = 0;
+    let expand = 0;
+    let vExpand = 0;
+    let lensProtrude = 28;
+
+    let bounce = 0;
+    let vBounce = 0;
+    let lightX = 26;
+
+    let gesture = null;
+    let settling = false;
+    let suppressClick = false;
+    let frame = 0;
+    let lastTime = 0;
+    let lastFilter = '';
+    let lensRadius = 1;
+    let lensBuiltW = 0;
+    let lensBuiltH = 0;
+    let lensBuiltAt = 0;
+    let jumpSpan = 0;
+    let jumpDir = 0;
+    let lastTarget = 0;
+
+    // 选中胶囊以槽位中心对齐，两端允许负数/越界（参考图会探出底座）。
+    const slotPosition = (slot) => (slot + .5) * step - baseWidth / 2;
+    const rubberBand = (value) => {
+      const span = step * .28;
+      if (value < slotPosition(0)) return slotPosition(0) - span * (1 - Math.exp((value - slotPosition(0)) / span));
+      if (value > slotPosition(slots[slots.length - 1])) return slotPosition(slots[slots.length - 1]) + span * (1 - Math.exp((slotPosition(slots[slots.length - 1]) - value) / span));
+      return value;
+    };
+
+    const paint = () => {
+      // 尺寸/速度形变始终保留（不因 prefers-reduced-motion 直接跳变），保证连续过渡。
+      const reduced = config.respectReducedMotion && reducedMotion.matches;
+      const speed = reduced ? 0 : clamp(vx / (step * config.speedRef), -config.speedClamp, config.speedClamp);
+
+      // 点击：四周等比外扩（上下探出横幅 lensProtrude）；拖动：再向两侧扩到两个图标边缘。
+      const barHeight = slider.clientHeight;
+      const margin = Math.max(0, (barHeight + lensProtrude * 2 - baseHeight) / 2);
+      const clickWidth = baseWidth + margin * 2;
+      const clickHeight = baseHeight + margin * 2;
+      // 拖拽横向只扩到相邻图标边缘附近（约 1.6 个槽位），不超过两个图标中心距。
+      const dragWidth = Math.min(step * config.lensSlots, baseWidth * (1 + maxGrow), trackWidth * 1.02);
+      // 按住时四周等比外扩（横向 = 竖向 margin）；拖动再按 dragWidth 插值。
+      const pressWidth = baseWidth + (clickWidth - baseWidth) * expand;
+      const layoutWidth = pressWidth + (dragWidth - clickWidth) * grow * expand;
+      const layoutHeight = baseHeight + (clickHeight - baseHeight) * expand;
+
+      // 方向性形变：拖动时按速度；点击跳转时按跳转距离（右移压缩、左移拉伸），幅度克制。
+      const signed = reduced ? 0 : clamp(vx / (step * config.signedRef), -1, 1);
+      const rightSpeed = Math.max(0, signed);
+      const leftSpeed = Math.max(0, -signed);
+      const jumpFactor = clamp(jumpSpan / (step * config.jumpRef), 0, 1);
+      const settleSquash = reduced || gesture || !settling ? 0
+        : jumpDir > 0 ? -jumpFactor * config.settleSquashRight : jumpDir < 0 ? jumpFactor * config.settleSquashLeft : 0;
+      const stretch = 1;
+      const squash = reduced ? 1 : 1 + leftSpeed * config.squashLeft - rightSpeed * config.squashRight - bounce * .02 + settleSquash;
+      const lean = reduced ? 0 : signed * config.lean;
+      const surge = reduced ? 0 : signed * layoutWidth * config.surge * expand;
+
+      const visualWidth = layoutWidth * stretch;
+      const visualHeight = layoutHeight * squash;
+      // 按下/拖动时才允许玻璃探出底座；静止/回弹落位时严格收在底座内。
+      const overshoot = trackWidth * config.overshoot;
+      const grown = !reduced && (expand > .02 || grow > .02 || layoutWidth > baseWidth + 1 || layoutHeight > baseHeight + 1);
+      const lensCenter = x + baseWidth / 2;
+      const desiredVisualLeft = lensCenter - visualWidth / 2 + surge;
+      const visualLeft = grown
+        ? clamp(desiredVisualLeft, -overshoot, trackWidth - visualWidth + overshoot)
+        : clamp(desiredVisualLeft, 0, Math.max(0, trackWidth - visualWidth));
+      const layoutLeft = visualLeft + (visualWidth - layoutWidth) / 2;
+      const visualTop = (trackHeight - visualHeight) / 2;
+      lensRadius = layoutHeight / 2;
+
+      // 宽度通过 layout 变化（texture 不会被拉伸），translate 负责把中心对准 x。
+      thumb.style.width = `${layoutWidth.toFixed(2)}px`;
+      thumb.style.height = `${layoutHeight.toFixed(2)}px`;
+      thumb.style.top = `${(padTop + (trackHeight - layoutHeight) / 2).toFixed(2)}px`;
+      thumb.style.borderRadius = `${lensRadius.toFixed(2)}px`;
+      slider.style.setProperty('--drag-x', `${layoutLeft.toFixed(2)}px`);
+      // 静止胶囊用独立坐标；回弹时允许短暂 overshoot 出横幅一点，落定后再收进来。
+      const restSettled = !gesture && press < config.settled.restPress && Math.abs(vx) < config.settled.restV && Math.abs(bounce) < config.settled.restBounce && Math.abs(x - target) < config.settled.restX;
+      const restSlack = restSettled ? 0 : step * config.restSlack;
+      slider.style.setProperty('--rest-x', `${clamp(x, -restSlack, Math.max(0, trackWidth - baseWidth) + restSlack).toFixed(2)}px`);
+      slider.style.setProperty('--press', clamp(press, 0, 1).toFixed(4));
+      slider.style.setProperty('--stretch', stretch.toFixed(4));
+      slider.style.setProperty('--squash', squash.toFixed(4));
+      slider.style.setProperty('--lean', `${lean.toFixed(2)}deg`);
+      slider.style.setProperty('--light-x', `${lightX.toFixed(1)}%`);
+
+      // 位移贴图随元素尺寸缩放，放大期间仍然保留真实的边缘折射。
+      const refraction = material?.filter || `blur(.15px) saturate(1.2)`;
+      if (refraction !== lastFilter) {
+        thumb.style.setProperty('--thumb-refraction', refraction);
+        lastFilter = refraction;
+      }
+      // 透镜放大时按当前尺寸重建位移贴图（节流 ~70ms / 10px），保留真实边缘折射。
+      if (material) {
+        const now = performance.now();
+        if ((Math.abs(layoutWidth - lensBuiltW) > 10 || Math.abs(layoutHeight - lensBuiltH) > 10) &&
+          now - lensBuiltAt > 70) {
+          lensBuiltW = layoutWidth;
+          lensBuiltH = layoutHeight;
+          lensBuiltAt = now;
+          material.resizeLens(layoutWidth, layoutHeight);
+        }
+      }
+      material?.update(press, speed);
+
+      // 透镜实际外接框（缩放以中心为原点），用于裁剪选中色副本。
+      tint.style.clipPath =
+        `inset(${visualTop.toFixed(2)}px ${(trackWidth - visualLeft - visualWidth).toFixed(2)}px ${visualTop.toFixed(2)}px ${visualLeft.toFixed(2)}px ` +
+        `round ${(lensRadius * squash).toFixed(2)}px / ${(lensRadius * squash).toFixed(2)}px)`;
+
+      // 被透镜中心附近盖住的图标放大并切成选中色；即使玻璃铺满横幅，也只亮相邻两个。
+      const reach = Math.max(baseWidth * config.magnifyReach.width, step * config.magnifyReach.slot);
+      const energy = Math.max(press, Math.min(1, Math.abs(bounce) * config.magnifyEnergy));
+      items.forEach((item, index) => {
+        const center = (slots[index] + .5) * step;
+        const distance = Math.abs(center - lensCenter);
+        const proximity = clamp(1 - distance / reach, 0, 1);
+        const magnify = reduced ? 0 : proximity * energy;
+        // 只在指针按住时预览选中色；点击跳转经过的图标不应亮起。
+        const covered = Boolean(gesture) && press > config.pressThreshold && distance <= step * config.coverThreshold;
+        item.toggleAttribute('data-covered', covered);
+        tinted.get(item).toggleAttribute('data-covered', covered);
+        for (const surface of [item, tinted.get(item)]) {
+          surface.style.setProperty('--item-scale', (1 + magnify * config.magnify).toFixed(4));
+          surface.style.setProperty('--item-lift', `${(magnify * -config.magnifyLift).toFixed(2)}px`);
+        }
+      });
+
+      const interacting = Boolean(gesture || settling || press > .004 || grow > .004 || Math.abs(bounce) > .004);
+      slider.toggleAttribute('data-gesture', Boolean(gesture));
+      slider.toggleAttribute('data-interacting', interacting);
+      slider.dataset.state = gesture ? (gesture.dragging ? 'dragging' : 'pressed')
+        : interacting ? 'settling' : 'idle';
+    };
+
+    const tick = (time) => {
+      const dt = Math.min((time - (lastTime || time - 16.67)) / 1000, config.maxFrameDt);
+      lastTime = time;
+      const pressGoal = gesture ? 1 : 0;
+      // 按下就放大到探出横幅的尺寸；拖动时在此基础上随距离小幅增减。
+      // 按住即等比放大；拖动时再横向扩到两个图标边缘。
+      const expandGoal = gesture ? 1 : 0;
+      const growGoal = gesture && gesture.dragging ? 1 : 0;
+      if (target !== lastTarget) {
+        jumpSpan = Math.abs(target - x);
+        jumpDir = Math.sign(target - x);
+        lastTarget = target;
+      }
+
+      {
+        const moving = Boolean(gesture && gesture.dragging);
+        const stiffness = moving ? config.drag.stiffness : config.settle.stiffness;
+        // 点击跳转距离越远，阻尼越大，避免远距离冲过目标后在边缘被夹住回弹。
+        let damping = moving ? config.drag.damping : config.settle.damping;
+        if (!moving) {
+          const distance = Math.abs(target - x);
+          // 近距离保留明显的欠阻尼 overshoot；远距离再逐步加大阻尼，避免冲出横幅太多。
+          const zeta = clamp(config.settle.zetaMin + distance / (step * config.settle.zetaSlope), config.settle.zetaMin, config.settle.zetaMax);
+          damping = 2 * Math.sqrt(stiffness) * zeta;
+        }
+        const pressSpring = gesture ? config.pressDown : config.pressUp;
+        const growSpring = gesture ? config.growOut : config.growBack;
+        const expandSpring = gesture ? config.expandOut : config.expandBack;
+        const steps = config.substeps;
+        const h = dt / steps;
+        if (settling && Math.abs(target - x) < step * .02 && Math.abs(vx) < step * .12) settling = false;
+        for (let i = 0; i < steps; i++) {
+          vx += ((target - x) * stiffness - vx * damping) * h;
+          x += vx * h;
+          vPress += ((pressGoal - press) * pressSpring.stiffness - vPress * pressSpring.damping) * h;
+          press += vPress * h;
+          vGrow += ((growGoal - grow) * growSpring.stiffness - vGrow * growSpring.damping) * h;
+          grow += vGrow * h;
+          vExpand += ((expandGoal - expand) * expandSpring.stiffness - vExpand * expandSpring.damping) * h;
+          expand += vExpand * h;
+
+          vBounce += ((0 - bounce) * config.bounce.stiffness - vBounce * config.bounce.damping) * h;
+          bounce += vBounce * h;
+        }
+      }
+
+      paint();
+
+      const settled = Math.abs(target - x) < config.settled.position && Math.abs(vx) < config.settled.velocity &&
+        Math.abs(vPress) < config.settled.pressV && Math.abs(vGrow) < config.settled.growV && Math.abs(vExpand) < config.settled.expandV &&
+        Math.abs(bounce) < config.settled.bounce && Math.abs(vBounce) < config.settled.bounceV && grow < config.settled.grow && expand < config.settled.expand &&
+        (gesture ? (!gesture.dragging && press > config.settled.pressHigh) : press < config.settled.pressLow);
+      if (settled) {
+        frame = 0;
+        lastTime = 0;
+        x = target;
+        vx = 0;
+        // 减少动态效果时仍要保持按下/拖动的放大尺寸，只有松开后才缩回。
+        grow = gesture ? growGoal : 0;
+        vGrow = 0;
+        expand = gesture ? expandGoal : 0;
+        vExpand = 0;
+        bounce = 0;
+        vBounce = 0;
+        if (!gesture) {
+          press = pressGoal;
+          vPress = 0;
+          settling = false;
+        }
+        paint();
+      } else {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const animate = () => {
+      if (!frame) {
+        lastTime = 0;
+        frame = requestAnimationFrame(tick);
+      }
+    };
+
+    const syncSelection = () => {
+      target = slotPosition(selectedSlot());
+      if (gesture) gesture.origin = target;
+      if (!gesture) settling = true;
+      animate();
+    };
+
+    const nearestSlot = (center, direction = 0) => slots.reduce((best, slot) => {
+      const distance = Math.abs((slot + .5) * step - center) - Math.abs((best + .5) * step - center);
+      if (distance < 0) return slot;
+      if (distance === 0 && (slot - best) * direction > 0) return slot;
+      return best;
+    });
+
+    const commitSelection = (slot) => {
+      const input = inputs.find((item) => Number(item.value) === slot);
+      if (!input || input.checked) return;
+      input.checked = true;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const endGesture = () => {
+      const id = gesture?.id;
+      const wasDragging = Boolean(gesture?.dragging);
+      const fingerVelocity = gesture?.velocity ?? 0;
+      gesture = null;
+      slider.removeAttribute('data-dragging');
+      if (id !== undefined && slider.hasPointerCapture(id)) slider.releasePointerCapture(id);
+
+      if (wasDragging) {
+        // 惯性：按松手瞬间的速度外推落点，再让弹簧带着速度冲过落点回弹。
+        const projected = x + vx * config.inertia.projectX + fingerVelocity * config.inertia.projectV;
+        const slot = nearestSlot(projected + baseWidth / 2, Math.sign(fingerVelocity));
+        commitSelection(slot);
+        target = slotPosition(slot);
+        vx = clamp(vx + fingerVelocity * config.inertia.kick, -step * config.inertia.maxKick, step * config.inertia.maxKick);
+        vBounce += clamp(Math.abs(fingerVelocity) / (step * config.inertia.bounce), 0, 1.8);
+        inputs.find((input) => Number(input.value) === slot)?.focus({ preventScroll: true });
+      } else {
+        target = slotPosition(selectedSlot());
+        inputs.find((input) => Number(input.value) === selectedSlot())?.focus({ preventScroll: true });
+      }
+      settling = true;
+      animate();
+    };
+
+    const measure = () => {
+      if (gesture) endGesture();
+      const style = getComputedStyle(slider);
+      padLeft = parseFloat(style.paddingLeft);
+      padTop = parseFloat(style.paddingTop);
+      trackWidth = slider.clientWidth - padLeft - parseFloat(style.paddingRight);
+      trackHeight = slider.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+
+      step = trackWidth / slotCount;
+      // 量测前先回到基准尺寸，避免把放大后的内联尺寸当成基准。
+      thumb.style.width = '';
+      thumb.style.height = '';
+      thumb.style.top = '';
+      thumb.style.borderRadius = '';
+      baseWidth = thumb.offsetWidth;
+      baseHeight = thumb.offsetHeight;
+      lensBuiltW = baseWidth;
+      lensBuiltH = baseHeight;
+      lensBuiltAt = 0;
+      lensRadius = baseHeight / 2;
+      const readNumber = (name, fallback) => {
+        const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+        return Number.isFinite(value) ? value : fallback;
+      };
+      maxGrow = readNumber('--glass-lens-grow', 1.5);
+      maxRise = readNumber('--glass-lens-rise', .6);
+      lensProtrude = readNumber('--glass-lens-protrude', 28);
+      x = target = slotPosition(selectedSlot());
+      vx = 0;
+      press = 0;
+      vPress = 0;
+      grow = 0;
+      vGrow = 0;
+      expand = 0;
+      vExpand = 0;
+      bounce = 0;
+      vBounce = 0;
+      lastFilter = '';
+      material?.resize();
+      paint();
+    };
+
+    slider.setAttribute('data-enhanced', '');
+    slider.toggleAttribute('data-glass-allow-transparency', Boolean(config.ignoreReducedTransparency));
+    measure();
+    const resizeObserver = new ResizeObserver(measure);
+    resizeObserver.observe(slider);
+    slider.addEventListener('change', syncSelection);
+    reducedMotion.addEventListener('change', () => {
+      if (reducedMotion.matches && config.respectReducedMotion) {
+        x = target = slotPosition(selectedSlot());
+        vx = 0;
+        press = 0;
+        vPress = 0;
+        grow = 0;
+        vGrow = 0;
+        expand = 0;
+        vExpand = 0;
+        bounce = 0;
+        vBounce = 0;
+        settling = false;
+        paint();
+      }
+      animate();
+    });
+
+    slider.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button !== 0 || gesture) return;
+      const item = event.target.closest('.glass-slider__item');
+      if (!item || !items.includes(item)) return;
+      const slot = slots[items.indexOf(item)];
+      gesture = {
+        id: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastTime: performance.now(),
+        velocity: 0,
+        origin: slotPosition(slot),
+        grow: 0,
+        dragging: false,
+      };
+      settling = false;
+      target = gesture.origin;
+      animate();
+    });
+
+    slider.addEventListener('pointermove', (event) => {
+      if (!gesture || event.pointerId !== gesture.id) {
+        // 桌面上光斑随指针轻微移动，营造“透镜反射环境”的错觉。
+        if (!reducedMotion.matches && event.pointerType === 'mouse') {
+          const rect = slider.getBoundingClientRect();
+          lightX += ((event.clientX - rect.left) / rect.width * 100 - lightX) * config.lightLerp;
+          if (!frame) paint();
+        }
+        return;
+      }
+      const dx = event.clientX - gesture.startX;
+      const dy = event.clientY - gesture.startY;
+      if (!gesture.dragging) {
+        if (Math.abs(dy) > config.verticalLock && Math.abs(dy) > Math.abs(dx)) { endGesture(); return; }
+        if (Math.abs(dx) < config.dragThreshold) return;
+        gesture.dragging = true;
+        slider.setPointerCapture(event.pointerId);
+        slider.setAttribute('data-dragging', '');
+      }
+      const now = performance.now();
+      const elapsed = Math.max(now - gesture.lastTime, 1);
+      const instant = (event.clientX - gesture.lastX) / elapsed * 1000;
+      gesture.velocity = gesture.velocity * .68 + instant * .32;
+      gesture.lastX = event.clientX;
+      gesture.lastTime = now;
+      // 放大幅度固定为最大，按下即到位。
+      target = rubberBand(gesture.origin + dx);
+      animate();
+    });
+
+    slider.addEventListener('pointerup', (event) => {
+      if (!gesture || event.pointerId !== gesture.id) return;
+      if (gesture.dragging) {
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 0);
+      }
+      endGesture();
+    });
+
+    slider.addEventListener('click', (event) => {
+      if (suppressClick) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+    slider.addEventListener('pointercancel', endGesture);
+    slider.addEventListener('lostpointercapture', (event) => {
+      // 忽略触屏从子元素向 slider 转移隐式捕获时冒泡的事件。
+      if (event.target === slider && gesture?.id === event.pointerId) endGesture();
+    });
+    slider.addEventListener('pointerleave', () => { if (gesture && !gesture.dragging) endGesture(); });
+    window.addEventListener('blur', endGesture);
+
+    const mergeConfig = (patch = {}) => {
+      const next = { ...config };
+      for (const [key, value] of Object.entries(patch)) {
+        next[key] = value && typeof value === 'object' && !Array.isArray(value)
+          ? { ...(config[key] || {}), ...value }
+          : value;
+      }
+      return next;
+    };
+
+    const api = {
+      element: slider,
+      refresh: measure,
+      getConfig: () => JSON.parse(JSON.stringify(config)),
+      setConfig(patch) {
+        config = mergeConfig(patch);
+        slider.dataset.glassConfig = JSON.stringify(config);
+        measure();
+      },
+      destroy() {
+        resizeObserver.disconnect();
+        tint.remove();
+        slider.removeAttribute('data-enhanced');
+        slider.dataset.liquidGlass = 'removed';
+        instances.delete(api);
+      },
+    };
+    instances.add(api);
+    return api;
+  }
+
+  let createSerial = 0;
+
+  const iconMarkup = (icon) => {
+    if (!icon) return null;
+    const markup = typeof icon === 'string' && icon.trim().startsWith('<svg')
+      ? icon
+      : `<svg viewBox="0 0 32 32" aria-hidden="true">${icon || ''}</svg>`;
+    const holder = document.createElement('template');
+    holder.innerHTML = markup.trim();
+    return holder.content.firstElementChild;
+  };
+
+  const buildAction = (action) => {
+    const button = document.createElement('button');
+    button.className = 'glass-slider__action';
+    button.type = 'button';
+    button.setAttribute('aria-label', action.label || '操作');
+    const icon = iconMarkup(action.icon);
+    if (icon) button.append(icon);
+    if (typeof action.onClick === 'function') button.addEventListener('click', action.onClick);
+    return button;
+  };
+
+  /**
+   * 用配置创建并挂载一个标准单元。
+   *
+   * create('#nav', {
+   *   theme: 'dark',
+   *   accent: '#0d995c',
+   *   value: 0,
+   *   items: [{ label: '首页', icon: '<svg .../>' }, ...],
+   *   action: { icon: '<svg .../>', label: '发布', onClick() {} },
+   *   onChange(value, item, instance) {},
+   * });
+   */
+  function create(target, options = {}) {
+    const host = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!host) return null;
+    const items = Array.isArray(options.items) ? options.items : [];
+    if (!items.length) return null;
+
+    const serial = ++createSerial;
+    const name = options.name || `liquid-glass-${serial}`;
+    const withAction = Boolean(options.action);
+    const actionAt = withAction
+      ? clamp(options.actionAt ?? Math.floor(items.length / 2), 0, items.length)
+      : -1;
+    const slotCount = items.length + (withAction ? 1 : 0);
+
+    const fieldset = document.createElement('fieldset');
+    fieldset.className = `glass-slider${options.className ? ` ${options.className}` : ''}`;
+    if (options.id) fieldset.id = options.id;
+    fieldset.dataset.theme = options.theme || 'light';
+    fieldset.style.setProperty('--glass-slots', String(slotCount));
+    if (options.accent) fieldset.style.setProperty('--glass-accent', options.accent);
+    if (options.protrude != null) fieldset.style.setProperty('--glass-lens-protrude', `${options.protrude}px`);
+    if (options.lensGrow != null) fieldset.style.setProperty('--glass-lens-grow', String(options.lensGrow));
+    if (options.config) fieldset.dataset.glassConfig = JSON.stringify(options.config);
+
+    const legend = document.createElement('legend');
+    legend.className = 'glass-slider__legend';
+    legend.textContent = options.legend || '导航';
+    const rest = document.createElement('span');
+    rest.className = 'glass-slider__rest';
+    rest.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('span');
+    thumb.className = 'glass-slider__thumb';
+    thumb.setAttribute('aria-hidden', 'true');
+    fieldset.append(legend, rest, thumb);
+
+    const inputs = [];
+    items.forEach((item, index) => {
+      if (withAction && index === actionAt) fieldset.append(buildAction(options.action));
+      const slot = index + (withAction && index >= actionAt ? 1 : 0);
+      const input = document.createElement('input');
+      input.className = 'glass-slider__input';
+      input.type = 'radio';
+      input.name = name;
+      input.id = `${name}-${index}`;
+      input.value = String(slot);
+      input.checked = index === (options.value ?? 0);
+      if (item.disabled) input.disabled = true;
+
+      const label = document.createElement('label');
+      label.className = 'glass-slider__item';
+      label.htmlFor = input.id;
+      const icon = iconMarkup(item.icon);
+      if (icon) label.append(icon);
+      const caption = document.createElement('span');
+      caption.textContent = item.label ?? '';
+      label.append(caption);
+      fieldset.append(input, label);
+      inputs.push(input);
+    });
+    if (withAction && actionAt === items.length) fieldset.append(buildAction(options.action));
+
+    host.append(fieldset);
+    const base = mount(fieldset);
+    if (!base) {
+      fieldset.remove();
+      return null;
+    }
+
+    const selectedInput = () => fieldset.querySelector(':scope > .glass-slider__input:checked');
+    const api = {
+      element: fieldset,
+      items,
+      version: '3.0.0',
+      getValue() {
+        return inputs.indexOf(selectedInput());
+      },
+      setValue(index) {
+        const input = inputs[index];
+        if (!input || input.checked) return;
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      refresh: base.refresh,
+      getConfig: base.getConfig,
+      setConfig: base.setConfig,
+      destroy() {
+        base.destroy();
+        fieldset.remove();
+      },
+    };
+    if (typeof options.onChange === 'function') {
+      fieldset.addEventListener('change', () => {
+        const value = api.getValue();
+        options.onChange(value, items[value], api);
+      });
+    }
+    return api;
+  }
+
+  window.LiquidGlassSlider = {
+    version: '3.0.0',
+    instances,
+    mount,
+    create,
+    refresh: () => instances.forEach((instance) => instance.refresh()),
+  };
+
+  document.querySelectorAll('.glass-slider').forEach(mount);
+})();
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* ---- 预览页脚本（preview.js） ---- */
+// 展示页逻辑；接入业务时不需要此文件。
+const component = document.querySelector(".glass-slider");
+const status = document.querySelector("#selection-status");
+const names = { 0: "首页", 1: "数码", 3: "发现", 4: "我的" };
+
+component.addEventListener("change", (event) => {
+  if (event.target.matches(".glass-slider__input")) {
+    status.textContent = `当前：${names[event.target.value]}`;
+  }
+});
+
+document.querySelectorAll("[data-preview-theme]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const theme = button.dataset.previewTheme;
+    document.body.dataset.theme = theme;
+    component.dataset.theme = theme;
+    document.querySelectorAll("[data-preview-theme]").forEach((item) => {
+      item.setAttribute("aria-pressed", String(item === button));
+    });
+  });
+});
+
+let toastTimer;
+component.querySelector(".glass-slider__action").addEventListener("click", () => {
+  const toast = document.querySelector(".toast");
+  toast.textContent = "这里接入你的发布操作";
+  toast.setAttribute("data-visible", "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.removeAttribute("data-visible"), 2200);
+});
+
+  </script>
+</body>
+</html>
+
+
+
+
