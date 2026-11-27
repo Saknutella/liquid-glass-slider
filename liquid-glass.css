@@ -133,6 +133,9 @@
     var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
   backdrop-filter: var(--glass-refraction, blur(var(--glass-blur)) saturate(var(--glass-backdrop-saturate)));
+  /* 独立合成层，减少上方透镜滑动时底座背景滤镜的冗余失效。 */
+  transform: translateZ(0);
+  contain: layout style paint;
   pointer-events: none;
 }
 
@@ -192,9 +195,18 @@
   opacity: var(--press);
   border: 0;
   background: var(--glass-thumb-bg);
-  -webkit-backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
-  backdrop-filter: var(--thumb-refraction, blur(0px) brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  -webkit-backdrop-filter: var(--thumb-refraction, brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
+  backdrop-filter: var(--thumb-refraction, brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5)));
   box-shadow: var(--glass-thumb-glow), var(--glass-thumb-shadow);
+  will-change: transform, opacity;
+  contain: layout style;
+}
+
+/* 静止态透镜完全不可见时停用其 backdrop-filter（visibility 保留几何量测）。 */
+.glass-slider[data-state="idle"] .glass-slider__thumb {
+  visibility: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* 静止选中层：较暗的毛玻璃 / smoked liquid glass。 */
@@ -214,6 +226,15 @@
     translate3d(var(--rest-x, var(--drag-x, var(--fallback-x, 0%))), 0, 0)
     scale(var(--stretch, 1), var(--squash, 1))
     skewX(var(--lean, 0deg));
+  will-change: transform, opacity;
+  contain: layout style;
+}
+
+/* 拖动期间静止胶囊 opacity 已为 0，同步关闭其 blur backdrop-filter 避免空耗 GPU。 */
+.glass-slider[data-rest-hidden] .glass-slider__rest {
+  visibility: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* 选中色副本：只在透镜轮廓内显示，随透镜一起淡入淡出，不会闪烁。 */
@@ -224,7 +245,13 @@
   display: grid;
   grid-template-columns: var(--glass-grid);
   opacity: var(--press);
+  will-change: clip-path, opacity;
+  contain: layout style;
   pointer-events: none;
+}
+
+.glass-slider[data-state="idle"] .glass-slider__tint {
+  visibility: hidden;
 }
 
 /* 透镜边缘的高光/色散全部交给 vendor 的 displacement filter，不再手动画彩虹环。 */

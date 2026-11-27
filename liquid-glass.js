@@ -99,6 +99,7 @@
 
     const inputs = [...slider.querySelectorAll(':scope > .glass-slider__input')];
     const items = [...slider.querySelectorAll(':scope > .glass-slider__item')];
+    const rest = slider.querySelector('.glass-slider__rest');
     const thumb = slider.querySelector('.glass-slider__thumb');
     const material = window.createLiquidGlassMaterial?.(slider, thumb);
     const slots = inputs.map((input) => Number(input.value));
@@ -127,6 +128,7 @@
     let step = 1;
     let trackWidth = 1;
     let trackHeight = 1;
+    let barHeight = 1;
     let baseWidth = 1;
     let baseHeight = 1;
 
@@ -157,12 +159,18 @@
     let lastTime = 0;
     let lastFilter = '';
     let lensRadius = 1;
-    let lensBuiltW = 0;
-    let lensBuiltH = 0;
-    let lensBuiltAt = 0;
     let jumpSpan = 0;
     let jumpDir = 0;
     let lastTarget = 0;
+
+    // 缓存上一帧写入的样式值，且直接写到 thumb/rest/tint 自身（不每帧改写父容器 slider 的 CSS 变量），
+    // 避免触发 .glass-slider 整棵子树（含 ::before 底座滤镜与所有图标 SVG）的 Style Recalc。
+    const prev = {
+      thumbW: '', thumbH: '', thumbTop: '', thumbR: '',
+      thumbTf: '', thumbOp: '', restTf: '', restOp: '', tintOp: '',
+      clip: '', restHidden: false, gesture: false, interacting: false, state: '',
+    };
+    const itemPrev = items.map(() => ({ covered: false, scale: '', lift: '' }));
 
     // 选中胶囊以槽位中心对齐，两端允许负数/越界（参考图会探出底座）。
     const slotPosition = (slot) => (slot + .5) * step - baseWidth / 2;
@@ -179,7 +187,6 @@
       const speed = reduced ? 0 : clamp(vx / (step * config.speedRef), -config.speedClamp, config.speedClamp);
 
       // 点击：四周等比外扩（上下探出横幅 lensProtrude）；拖动：再向两侧扩到两个图标边缘。
-      const barHeight = slider.clientHeight;
       const margin = Math.max(0, (barHeight + lensProtrude * 2 - baseHeight) / 2);
       const clickWidth = baseWidth + margin * 2;
       const clickHeight = baseHeight + margin * 2;
@@ -216,45 +223,61 @@
       const visualTop = (trackHeight - visualHeight) / 2;
       lensRadius = layoutHeight / 2;
 
-      // 宽度通过 layout 变化（texture 不会被拉伸），translate 负责把中心对准 x。
-      thumb.style.width = `${layoutWidth.toFixed(2)}px`;
-      thumb.style.height = `${layoutHeight.toFixed(2)}px`;
-      thumb.style.top = `${(padTop + (trackHeight - layoutHeight) / 2).toFixed(2)}px`;
-      thumb.style.borderRadius = `${lensRadius.toFixed(2)}px`;
-      slider.style.setProperty('--drag-x', `${layoutLeft.toFixed(2)}px`);
-      // 静止胶囊用独立坐标；回弹时允许短暂 overshoot 出横幅一点，落定后再收进来。
-      const restSettled = !gesture && press < config.settled.restPress && Math.abs(vx) < config.settled.restV && Math.abs(bounce) < config.settled.restBounce && Math.abs(x - target) < config.settled.restX;
-      const restSlack = restSettled ? 0 : step * config.restSlack;
-      slider.style.setProperty('--rest-x', `${clamp(x, -restSlack, Math.max(0, trackWidth - baseWidth) + restSlack).toFixed(2)}px`);
-      slider.style.setProperty('--press', clamp(press, 0, 1).toFixed(4));
-      slider.style.setProperty('--stretch', stretch.toFixed(4));
-      slider.style.setProperty('--squash', squash.toFixed(4));
-      slider.style.setProperty('--lean', `${lean.toFixed(2)}deg`);
-      slider.style.setProperty('--light-x', `${lightX.toFixed(1)}%`);
+      // 宽度通过 layout 变化（texture 不会被拉伸），只在数值变化时写入避免每帧触发布局。
+      const wStr = `${layoutWidth.toFixed(2)}px`;
+      const hStr = `${layoutHeight.toFixed(2)}px`;
+      const topStr = `${(padTop + (trackHeight - layoutHeight) / 2).toFixed(2)}px`;
+      const rStr = `${lensRadius.toFixed(2)}px`;
+      if (prev.thumbW !== wStr) { prev.thumbW = wStr; thumb.style.width = wStr; }
+      if (prev.thumbH !== hStr) { prev.thumbH = hStr; thumb.style.height = hStr; }
+      if (prev.thumbTop !== topStr) { prev.thumbTop = topStr; thumb.style.top = topStr; }
+      if (prev.thumbR !== rStr) { prev.thumbR = rStr; thumb.style.borderRadius = rStr; }
 
-      // 位移贴图随元素尺寸缩放，放大期间仍然保留真实的边缘折射。
-      const refraction = material?.filter || `blur(.15px) saturate(1.2)`;
+      const clampedPress = clamp(press, 0, 1);
+      const restHidden = clampedPress >= .995;
+      if (prev.restHidden !== restHidden) {
+        prev.restHidden = restHidden;
+        slider.toggleAttribute('data-rest-hidden', restHidden);
+      }
+
+      const pressStr = clampedPress.toFixed(4);
+      const squashStr = squash.toFixed(4);
+      const leanStr = `${lean.toFixed(2)}deg`;
+      const thumbTf = `translate3d(${layoutLeft.toFixed(2)}px,0,0) scale(1,${squashStr}) skewX(${leanStr})`;
+      if (prev.thumbTf !== thumbTf) { prev.thumbTf = thumbTf; thumb.style.transform = thumbTf; }
+      if (prev.thumbOp !== pressStr) { prev.thumbOp = pressStr; thumb.style.opacity = pressStr; }
+      if (prev.tintOp !== pressStr) { prev.tintOp = pressStr; tint.style.opacity = pressStr; }
+
+      // 静止胶囊用独立坐标；完全隐藏期间跳过更新。
+      if (rest && !restHidden) {
+        const restSettled = !gesture && press < config.settled.restPress && Math.abs(vx) < config.settled.restV && Math.abs(bounce) < config.settled.restBounce && Math.abs(x - target) < config.settled.restX;
+        const restSlack = restSettled ? 0 : step * config.restSlack;
+        const restX = clamp(x, -restSlack, Math.max(0, trackWidth - baseWidth) + restSlack);
+        const restTf = `translate3d(${restX.toFixed(2)}px,0,0) scale(1,${squashStr}) skewX(${leanStr})`;
+        const restOp = (1 - clampedPress).toFixed(4);
+        if (prev.restTf !== restTf) { prev.restTf = restTf; rest.style.transform = restTf; }
+        if (prev.restOp !== restOp) { prev.restOp = restOp; rest.style.opacity = restOp; }
+      }
+
+      // 位移贴图已在 measure() 按展开态尺寸预光栅化，通过 feImage preserveAspectRatio="none"
+      // 在 GPU 侧平滑缩放，拖动/放大期间不再反复 DOMParser 重建滤镜。
+      const refraction = material?.filter || `brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5))`;
       if (refraction !== lastFilter) {
         thumb.style.setProperty('--thumb-refraction', refraction);
         lastFilter = refraction;
       }
-      // 透镜放大时按当前尺寸重建位移贴图（节流 ~70ms / 10px），保留真实边缘折射。
-      if (material) {
-        const now = performance.now();
-        if ((Math.abs(layoutWidth - lensBuiltW) > 10 || Math.abs(layoutHeight - lensBuiltH) > 10) &&
-          now - lensBuiltAt > 70) {
-          lensBuiltW = layoutWidth;
-          lensBuiltH = layoutHeight;
-          lensBuiltAt = now;
-          material.resizeLens(layoutWidth, layoutHeight);
-        }
-      }
       material?.update(press, speed);
 
-      // 透镜实际外接框（缩放以中心为原点），用于裁剪选中色副本。
-      tint.style.clipPath =
-        `inset(${visualTop.toFixed(2)}px ${(trackWidth - visualLeft - visualWidth).toFixed(2)}px ${visualTop.toFixed(2)}px ${visualLeft.toFixed(2)}px ` +
-        `round ${(lensRadius * squash).toFixed(2)}px / ${(lensRadius * squash).toFixed(2)}px)`;
+      // 透镜实际外接框（缩放以中心为原点），用于裁剪选中色副本；静止隐藏时跳过写入。
+      if (clampedPress > .001) {
+        const clip =
+          `inset(${visualTop.toFixed(2)}px ${(trackWidth - visualLeft - visualWidth).toFixed(2)}px ${visualTop.toFixed(2)}px ${visualLeft.toFixed(2)}px ` +
+          `round ${(lensRadius * squash).toFixed(2)}px / ${(lensRadius * squash).toFixed(2)}px)`;
+        if (prev.clip !== clip) {
+          prev.clip = clip;
+          tint.style.clipPath = clip;
+        }
+      }
 
       // 被透镜中心附近盖住的图标放大并切成选中色；即使玻璃铺满横幅，也只亮相邻两个。
       const reach = Math.max(baseWidth * config.magnifyReach.width, step * config.magnifyReach.slot);
@@ -266,19 +289,34 @@
         const magnify = reduced ? 0 : proximity * energy;
         // 只在指针按住时预览选中色；点击跳转经过的图标不应亮起。
         const covered = Boolean(gesture) && press > config.pressThreshold && distance <= step * config.coverThreshold;
-        item.toggleAttribute('data-covered', covered);
-        tinted.get(item).toggleAttribute('data-covered', covered);
-        for (const surface of [item, tinted.get(item)]) {
-          surface.style.setProperty('--item-scale', (1 + magnify * config.magnify).toFixed(4));
-          surface.style.setProperty('--item-lift', `${(magnify * -config.magnifyLift).toFixed(2)}px`);
+        const state = itemPrev[index];
+        const copy = tinted.get(item);
+        if (state.covered !== covered) {
+          state.covered = covered;
+          item.toggleAttribute('data-covered', covered);
+          copy.toggleAttribute('data-covered', covered);
+        }
+        const scaleStr = (1 + magnify * config.magnify).toFixed(4);
+        const liftStr = `${(magnify * -config.magnifyLift).toFixed(2)}px`;
+        if (state.scale !== scaleStr) {
+          state.scale = scaleStr;
+          item.style.setProperty('--item-scale', scaleStr);
+          copy.style.setProperty('--item-scale', scaleStr);
+        }
+        if (state.lift !== liftStr) {
+          state.lift = liftStr;
+          item.style.setProperty('--item-lift', liftStr);
+          copy.style.setProperty('--item-lift', liftStr);
         }
       });
 
+      const hasGesture = Boolean(gesture);
       const interacting = Boolean(gesture || settling || press > .004 || grow > .004 || Math.abs(bounce) > .004);
-      slider.toggleAttribute('data-gesture', Boolean(gesture));
-      slider.toggleAttribute('data-interacting', interacting);
-      slider.dataset.state = gesture ? (gesture.dragging ? 'dragging' : 'pressed')
+      const nextState = gesture ? (gesture.dragging ? 'dragging' : 'pressed')
         : interacting ? 'settling' : 'idle';
+      if (prev.gesture !== hasGesture) { prev.gesture = hasGesture; slider.toggleAttribute('data-gesture', hasGesture); }
+      if (prev.interacting !== interacting) { prev.interacting = interacting; slider.toggleAttribute('data-interacting', interacting); }
+      if (prev.state !== nextState) { prev.state = nextState; slider.dataset.state = nextState; }
     };
 
     const tick = (time) => {
@@ -414,8 +452,9 @@
       const style = getComputedStyle(slider);
       padLeft = parseFloat(style.paddingLeft);
       padTop = parseFloat(style.paddingTop);
+      barHeight = slider.clientHeight;
       trackWidth = slider.clientWidth - padLeft - parseFloat(style.paddingRight);
-      trackHeight = slider.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      trackHeight = barHeight - padTop - parseFloat(style.paddingBottom);
 
       step = trackWidth / slotCount;
       // 量测前先回到基准尺寸，避免把放大后的内联尺寸当成基准。
@@ -423,14 +462,18 @@
       thumb.style.height = '';
       thumb.style.top = '';
       thumb.style.borderRadius = '';
+      prev.thumbW = prev.thumbH = prev.thumbTop = prev.thumbR = '';
+      prev.thumbTf = prev.thumbOp = prev.restTf = prev.restOp = prev.tintOp = '';
+      prev.clip = prev.state = '';
+      // 静态基准变量只在 measure() 写入一次（兼容外部读取 --stretch/--squash/--press 的测试脚本）。
+      slider.style.setProperty('--stretch', '1');
+      slider.style.setProperty('--squash', '1');
+      slider.style.setProperty('--press', '0');
       baseWidth = thumb.offsetWidth;
       baseHeight = thumb.offsetHeight;
-      lensBuiltW = baseWidth;
-      lensBuiltH = baseHeight;
-      lensBuiltAt = 0;
       lensRadius = baseHeight / 2;
       const readNumber = (name, fallback) => {
-        const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+        const value = parseFloat(style.getPropertyValue(name));
         return Number.isFinite(value) ? value : fallback;
       };
       maxGrow = readNumber('--glass-lens-grow', 1.5);
@@ -447,7 +490,11 @@
       bounce = 0;
       vBounce = 0;
       lastFilter = '';
-      material?.resize();
+      // 按展开态尺寸预先生成透镜位移贴图（按住/拖动稳态与贴图 1:1 匹配，过渡帧由 GPU 缩放）。
+      const margin = Math.max(0, (barHeight + lensProtrude * 2 - baseHeight) / 2);
+      const lensHeight = baseHeight + margin * 2;
+      const lensWidth = Math.min(step * config.lensSlots, baseWidth * (1 + maxGrow), trackWidth * 1.02);
+      material?.resize(Math.max(baseWidth, lensWidth), Math.max(baseHeight, lensHeight));
       paint();
     };
 
@@ -497,15 +544,7 @@
     });
 
     slider.addEventListener('pointermove', (event) => {
-      if (!gesture || event.pointerId !== gesture.id) {
-        // 桌面上光斑随指针轻微移动，营造“透镜反射环境”的错觉。
-        if (!reducedMotion.matches && event.pointerType === 'mouse') {
-          const rect = slider.getBoundingClientRect();
-          lightX += ((event.clientX - rect.left) / rect.width * 100 - lightX) * config.lightLerp;
-          if (!frame) paint();
-        }
-        return;
-      }
+      if (!gesture || event.pointerId !== gesture.id) return;
       const dx = event.clientX - gesture.startX;
       const dy = event.clientY - gesture.startY;
       if (!gesture.dragging) {
@@ -569,9 +608,16 @@
         measure();
       },
       destroy() {
+        if (frame) cancelAnimationFrame(frame);
         resizeObserver.disconnect();
+        window.removeEventListener('blur', endGesture);
+        material?.destroy?.();
         tint.remove();
+        thumb.style.transform = '';
+        thumb.style.opacity = '';
+        if (rest) { rest.style.transform = ''; rest.style.opacity = ''; }
         slider.removeAttribute('data-enhanced');
+        slider.removeAttribute('data-rest-hidden');
         slider.dataset.liquidGlass = 'removed';
         instances.delete(api);
       },

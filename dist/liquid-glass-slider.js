@@ -81,9 +81,122 @@
     </g>
 </svg>`);
 
+  // 位移贴图经过 2px + depth(6~9px) 高斯模糊，本身不含高频细节；
+  // 以 0.5× 分辨率光栅化成 PNG 缓存供 feImage 采样，GPU 纹理像素减少 4× 且彻底消除
+  // 每帧重复光栅化内嵌模糊 SVG 的开销（视觉与 1× SVG 几乎无差）。
+  const RASTER_CACHE = new Map();
+  const RASTER_CACHE_LIMIT = 48;
+  let scratchA = null;
+  let scratchB = null;
+
+  const drawRoundedRect = (ctx, x, y, w, h, r) => {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(x, y, w, h, r);
+    } else {
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+  };
+
+  /**
+   * 同步把与 getDisplacementMap 等价的位移贴图光栅化成 PNG data URL。
+   * 只在挂载或尺寸/参数变更时执行一次，渲染期间零 CPU、零内嵌 SVG 模糊重绘。
+   */
+  const getRasterDisplacementMap = ({
+    height,
+    width,
+    radius,
+    depth,
+    scale = 0.5,
+  }) => {
+    if (typeof document === "undefined") {
+      return getDisplacementMap({ height, width, radius, depth });
+    }
+    const cw = Math.max(4, Math.round(width * scale));
+    const ch = Math.max(4, Math.round(height * scale));
+    const sx = cw / width;
+    const sy = ch / height;
+    const s = Math.min(sx, sy);
+    const key = `${cw}|${ch}|${(radius * s).toFixed(1)}|${(depth * s).toFixed(1)}`;
+    const hit = RASTER_CACHE.get(key);
+    if (hit) return hit;
+
+    if (!scratchA) {
+      scratchA = document.createElement("canvas");
+      scratchB = document.createElement("canvas");
+    }
+    scratchA.width = scratchB.width = cw;
+    scratchA.height = scratchB.height = ch;
+    const gctx = scratchA.getContext("2d");
+    const octx = scratchB.getContext("2d");
+    if (!gctx || !octx || !("filter" in gctx)) {
+      return getDisplacementMap({ height, width, radius, depth });
+    }
+
+    const y1 = ch * (Math.ceil((radius / height) * 15) / 100);
+    const y2 = ch * (Math.floor(100 - (radius / height) * 15) / 100);
+    const x1 = cw * (Math.ceil((radius / width) * 15) / 100);
+    const x2 = cw * (Math.floor(100 - (radius / width) * 15) / 100);
+
+    // 1. 复现 <g> 内容：底色 #000080 + screen 混合 Y(绿)/X(红) 渐变 + 模糊内圆角矩形
+    gctx.globalCompositeOperation = "source-over";
+    gctx.filter = "none";
+    gctx.fillStyle = "#000080";
+    gctx.fillRect(0, 0, cw, ch);
+
+    gctx.globalCompositeOperation = "screen";
+    const gradY = gctx.createLinearGradient(0, y1, 0, y2);
+    gradY.addColorStop(0, "#00ff00");
+    gradY.addColorStop(1, "#000000");
+    gctx.fillStyle = gradY;
+    gctx.fillRect(0, 0, cw, ch);
+
+    const gradX = gctx.createLinearGradient(x1, 0, x2, 0);
+    gradX.addColorStop(0, "#ff0000");
+    gradX.addColorStop(1, "#000000");
+    gctx.fillStyle = gradX;
+    gctx.fillRect(0, 0, cw, ch);
+
+    gctx.globalCompositeOperation = "source-over";
+    const sdX = Math.max(0, depth * sx);
+    const sdY = Math.max(0, depth * sy);
+    const iw = Math.max(0, cw - 2 * sdX);
+    const ih = Math.max(0, ch - 2 * sdY);
+    if (iw > 0 && ih > 0) {
+      const sr = Math.max(0, Math.min(radius * s, iw / 2, ih / 2));
+      const blurPx = Math.max(0, depth * s);
+      gctx.filter = blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : "none";
+      gctx.fillStyle = "#808080";
+      drawRoundedRect(gctx, sdX, sdY, iw, ih, sr);
+      gctx.fill();
+      gctx.filter = "none";
+    }
+
+    // 2. 复现外层 #808080 底 + blur(2px) 合成
+    octx.filter = "none";
+    octx.fillStyle = "#808080";
+    octx.fillRect(0, 0, cw, ch);
+    octx.filter = `blur(${(2 * s).toFixed(2)}px)`;
+    octx.drawImage(scratchA, 0, 0);
+    octx.filter = "none";
+
+    const url = scratchB.toDataURL("image/png");
+    if (RASTER_CACHE.size >= RASTER_CACHE_LIMIT) {
+      RASTER_CACHE.delete(RASTER_CACHE.keys().next().value);
+    }
+    RASTER_CACHE.set(key, url);
+    return url;
+  };
+
   /**
    * 生成一段内联 SVG 滤镜（data URL + fragment id）。
    * 三通道位移量：R = strength + 2×cab，G = strength + 1×cab，B = strength。
+   * 当 chromaticAberration 接近 0 时自动退化为单通道位移，省掉 2× 位移 + 3× 矩阵 + 2× 混合。
    */
   const getDisplacementFilter = ({
     height,
@@ -92,20 +205,19 @@
     depth,
     strength = 100,
     chromaticAberration = 0,
-  }) =>
-    "data:image/svg+xml;utf8," +
-    encodeURIComponent(`<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-        <filter id="displace" color-interpolation-filters="sRGB">
-            <feImage x="0" y="0" height="${height}" width="${width}" href="${getDisplacementMap(
-              {
-                height,
-                width,
-                radius,
-                depth,
-              },
-            )}" result="displacementMap" />
-            <feDisplacementMap
+    mapHref,
+  }) => {
+    const href = mapHref || getRasterDisplacementMap({ height, width, radius, depth });
+    const singleChannel = Math.abs(chromaticAberration) < 0.05;
+    const body = singleChannel
+      ? `<feDisplacementMap
+                in="SourceGraphic"
+                in2="displacementMap"
+                scale="${strength}"
+                xChannelSelector="R"
+                yChannelSelector="G"
+            />`
+      : `<feDisplacementMap
                 transform-origin="center"
                 in="SourceGraphic"
                 in2="displacementMap"
@@ -152,13 +264,104 @@
                 result="displacedB"
                         />
               <feBlend in="displacedR" in2="displacedG" mode="screen"/>
-              <feBlend in2="displacedB" mode="screen"/>
+              <feBlend in2="displacedB" mode="screen"/>`;
+
+    return (
+      "data:image/svg+xml;utf8," +
+      encodeURIComponent(`<svg height="${height}" width="${width}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <filter id="displace" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+            <feImage x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" href="${href}" result="displacementMap" />
+            ${body}
         </filter>
     </defs>
 </svg>`) +
-    "#displace";
+      "#displace"
+    );
+  };
 
-  window.LiquidGlassFilter = Object.freeze({ getDisplacementMap, getDisplacementFilter });
+  /**
+   * 直接构造 SVG <filter> DOM 节点（免去 encodeURIComponent + DOMParser 开销）。
+   * 过滤区域紧贴 0..100%（所有位移向量均向内采样，无需默认 -10%..120% 扩边，减少 31% 像素填充）。
+   * 注意：feImage 处于默认 primitiveUnits="userSpaceOnUse"，宽高必须用元素像素尺寸，不能写 100%
+   * （宿主 <svg> 尺寸为 0×0，百分比会解析成 0）。
+   */
+  const createDisplacementFilterNode = (doc, {
+    id,
+    height,
+    width,
+    radius,
+    depth,
+    strength = 100,
+    chromaticAberration = 0,
+    mapScale = 0.5,
+  }) => {
+    const ns = "http://www.w3.org/2000/svg";
+    const el = (tag, attrs) => {
+      const node = doc.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      return node;
+    };
+    const href = getRasterDisplacementMap({ height, width, radius, depth, scale: mapScale });
+    const filter = el("filter", {
+      id,
+      x: "0",
+      y: "0",
+      width: "100%",
+      height: "100%",
+      "color-interpolation-filters": "sRGB",
+    });
+    filter.append(el("feImage", {
+      x: "0",
+      y: "0",
+      width,
+      height,
+      preserveAspectRatio: "none",
+      href,
+      result: "displacementMap",
+    }));
+
+    if (Math.abs(chromaticAberration) < 0.05) {
+      filter.append(el("feDisplacementMap", {
+        in: "SourceGraphic",
+        in2: "displacementMap",
+        scale: strength,
+        xChannelSelector: "R",
+        yChannelSelector: "G",
+      }));
+      return filter;
+    }
+
+    const channels = [
+      { scale: strength + chromaticAberration * 2, matrix: "1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0", result: "displacedR" },
+      { scale: strength + chromaticAberration, matrix: "0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0", result: "displacedG" },
+      { scale: strength, matrix: "0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0", result: "displacedB" },
+    ];
+    for (const ch of channels) {
+      filter.append(el("feDisplacementMap", {
+        in: "SourceGraphic",
+        in2: "displacementMap",
+        scale: ch.scale,
+        xChannelSelector: "R",
+        yChannelSelector: "G",
+      }));
+      filter.append(el("feColorMatrix", {
+        type: "matrix",
+        values: ch.matrix,
+        result: ch.result,
+      }));
+    }
+    filter.append(el("feBlend", { in: "displacedR", in2: "displacedG", mode: "screen" }));
+    filter.append(el("feBlend", { in2: "displacedB", mode: "screen" }));
+    return filter;
+  };
+
+  window.LiquidGlassFilter = Object.freeze({
+    getDisplacementMap,
+    getRasterDisplacementMap,
+    getDisplacementFilter,
+    createDisplacementFilterNode,
+  });
 })();
 
 
@@ -200,29 +403,14 @@
         strength: 34, depth: 8, cab: 1.5, blur: 0,
         node: null, effect: "", key: "" },
     ];
-    let movingLayer = null;
-    let lastStrength = -1;
     let enabled = false;
-    let refractionScale = 1;
     let filterValue = "";
     let lensSize = null;
 
-    let lensScale = 1;
     // 透镜/底座的滤镜参数都可以用 CSS 变量覆盖，便于当成库复用时统一调参。
-    const readNum = (name, fallback) => {
-      const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+    const readNum = (computed, name, fallback) => {
+      const value = parseFloat(computed.getPropertyValue(name));
       return Number.isFinite(value) ? value : fallback;
-    };
-    const applyStrength = (strength, cabPx) => {
-      if (!movingLayer || !Number.isFinite(strength)) return;
-      if (Math.abs(lastStrength - strength) < .2) return;
-      lastStrength = strength;
-      // 沿用 vendor 的三通道结构：R/G/B 的 scale 依次错开 2×cab、1×cab、0，越靠边色散越明显。
-      const offset = Number.isFinite(cabPx) ? cabPx : 0;
-      movingLayer.forEach((node, index) => {
-        const amount = strength + (2 - index) * offset;
-        if (Number.isFinite(amount)) node.setAttribute("scale", amount.toFixed(2));
-      });
     };
 
     const measureLayer = (index) => {
@@ -238,91 +426,118 @@
       return { width, height, radius };
     };
 
-    const apply = () => {
+    const buildLayer = (index, computed) => {
+      const layer = layers[index];
+      const size = measureLayer(index);
+      if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) return;
+      // vendor 结构 + 参考图的观感；所有数值都可以被 CSS 变量覆盖。
+      const strength = index === 1
+        ? readNum(computed, '--glass-lens-strength', 26)
+        : readNum(computed, '--glass-base-strength', layer.strength) * (size.height / 144);
+      const depth = index === 1
+        ? readNum(computed, '--glass-lens-depth', 6)
+        : readNum(computed, '--glass-base-depth', layer.depth) * (size.height / 144);
+      const cab = index === 1
+        ? readNum(computed, '--glass-lens-cab', 2.2)
+        : readNum(computed, '--glass-base-cab', layer.cab) * (size.height / 144);
+      const blur = index === 1
+        ? readNum(computed, '--glass-lens-blur', layer.blur)
+        : readNum(computed, '--glass-base-blur', layer.blur);
+      const brightness = index === 1
+        ? readNum(computed, '--glass-lens-brightness', 1.1)
+        : readNum(computed, '--glass-base-brightness', 1.03);
+      const saturate = index === 1
+        ? readNum(computed, '--glass-lens-saturate', 1.5)
+        : readNum(computed, '--glass-base-saturate', 1.3);
+
+      // 底座默认有 3px 高斯模糊且色散不足 0.5px，三通道色散完全被模糊淹没；
+      // 当色散量被模糊淹没时自动走单通道位移，省掉 7 个全尺寸 GPU 滤镜 Pass；
+      // 用户调高 --glass-base-cab 或降低 --glass-base-blur 时自动恢复三通道。
+      const effectiveCab = index === 0 && blur >= 1.5 && cab <= blur * 0.35 ? 0 : cab;
+
+      const key = [
+        size.width.toFixed(1), size.height.toFixed(1), size.radius.toFixed(1),
+        strength.toFixed(2), depth.toFixed(2), effectiveCab.toFixed(2),
+        blur.toFixed(2), brightness.toFixed(2), saturate.toFixed(2),
+      ].join("|");
+      if (layer.key === key && layer.node && document.getElementById(layer.id)) {
+        layer.element.style.setProperty(layer.variable, layer.effect);
+        if (index === 1) filterValue = layer.effect;
+        return;
+      }
+      layer.key = key;
+
+      const filter = window.LiquidGlassFilter.createDisplacementFilterNode(document, {
+        id: layer.id,
+        ...size,
+        depth,
+        strength,
+        chromaticAberration: effectiveCab,
+      });
+      const previous = document.getElementById(layer.id);
+      if (previous) previous.replaceWith(filter);
+      else defs.append(filter);
+      layer.node = filter;
+
+      // blur <= 0 时省略无意义的 blur(0px) 节点，避免额外滤镜图元。
+      const chain = [];
+      if (index === 1 && blur > 0.01) chain.push(`blur(${(blur / 2).toFixed(2)}px)`);
+      chain.push(`url("#${layer.id}")`);
+      if (blur > 0.01) chain.push(`blur(${blur.toFixed(2)}px)`);
+      chain.push(`brightness(${brightness})`, `saturate(${saturate})`);
+      layer.effect = chain.join(" ");
+      layer.element.style.setProperty(layer.variable, layer.effect);
+      if (index === 1) filterValue = layer.effect;
+    };
+
+    const apply = (onlyIndex = -1) => {
       enabled = supportsURL && !webkitOnly && (!reducedTransparency.matches || slider.hasAttribute("data-glass-allow-transparency"));
       slider.dataset.material = enabled ? "svg-refraction" : "frosted-fallback";
       if (!enabled) {
         layers.forEach((layer) => layer.element.style.removeProperty(layer.variable));
-        movingLayer = null;
         filterValue = "";
         return;
       }
-      layers.forEach((layer, index) => {
-        const size = measureLayer(index);
-        if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) return;
-        // vendor 结构 + 参考图的观感；所有数值都可以被 CSS 变量覆盖。
-        const strength = index === 1
-          ? readNum('--glass-lens-strength', 26)
-          : readNum('--glass-base-strength', layer.strength) * (size.height / 144);
-        const depth = index === 1
-          ? readNum('--glass-lens-depth', 6)
-          : readNum('--glass-base-depth', layer.depth) * (size.height / 144);
-        const cab = index === 1
-          ? readNum('--glass-lens-cab', 2.2)
-          : readNum('--glass-base-cab', layer.cab) * (size.height / 144);
-        const blur = index === 1 ? readNum('--glass-lens-blur', layer.blur) : layer.blur;
-        const brightness = index === 1
-          ? readNum('--glass-lens-brightness', 1.1)
-          : readNum('--glass-base-brightness', 1.03);
-        const saturate = index === 1
-          ? readNum('--glass-lens-saturate', 1.5)
-          : readNum('--glass-base-saturate', 1.3);
-        const key = [size.width.toFixed(1), size.height.toFixed(1), size.radius.toFixed(1),
-          strength.toFixed(2), depth.toFixed(2), cab.toFixed(2),
-          blur.toFixed(2), brightness.toFixed(2), saturate.toFixed(2)].join("|");
-        if (layer.key === key && layer.node && document.getElementById(layer.id)) {
-          layer.element.style.setProperty(layer.variable, layer.effect);
-          return;
-        }
-        layer.key = key;
-        if (index === 1) refractionScale = Math.min(1, size.height / 124);
-
-        const url = window.LiquidGlassFilter.getDisplacementFilter({
-          ...size,
-          depth,
-          strength,
-          chromaticAberration: cab,
-        });
-        // 解包库生成的 data URL：保留其节点，便于逐帧调整三通道强度。
-        const source = decodeURIComponent(url.slice(url.indexOf(",") + 1, url.lastIndexOf("#")));
-        const documentSVG = new DOMParser().parseFromString(source, "image/svg+xml");
-        const filter = document.importNode(documentSVG.querySelector("filter"), true);
-        filter.id = layer.id;
-        const previous = document.getElementById(layer.id);
-        if (previous) previous.replaceWith(filter);
-        else defs.append(filter);
-        layer.node = filter;
-        layer.effect = index === 1
-          ? `blur(${blur / 2}px) url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`
-          : `url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`;
-        layer.element.style.setProperty(layer.variable, layer.effect);
-        if (index === 1) {
-          movingLayer = [...filter.querySelectorAll("feDisplacementMap")];
-          filterValue = layer.effect;
-        }
-      });
-      lastStrength = -1;
-      // 完全沿用 vendor 生成的位移与三通道色散，不再逐帧改写 scale。
+      const computed = getComputedStyle(slider);
+      if (onlyIndex >= 0) {
+        buildLayer(onlyIndex, computed);
+      } else {
+        buildLayer(0, computed);
+        buildLayer(1, computed);
+      }
     };
 
-    const resize = () => {
-      lensSize = null;
+    const resize = (lensWidth, lensHeight) => {
+      lensSize = Number.isFinite(lensWidth) && Number.isFinite(lensHeight) && lensWidth >= 1 && lensHeight >= 1
+        ? { width: lensWidth, height: lensHeight, radius: lensHeight / 2 }
+        : null;
       apply();
     };
 
-    // 拖动放大时调用：按当前 layout 尺寸重建透镜贴图，保持真实的边缘折射。
+    // 按需更新透镜贴图尺寸（只重建透镜层，不触碰底座层）。
     const resizeLens = (width, height) => {
       lensSize = { width, height, radius: height / 2 };
-      apply();
+      apply(1);
     };
 
     const update = () => {};
 
-    reducedTransparency.addEventListener("change", resize);
+    const destroy = () => {
+      reducedTransparency.removeEventListener("change", onTransparencyChange);
+      layers.forEach((layer) => {
+        layer.node?.remove();
+        layer.node = null;
+        layer.element.style.removeProperty(layer.variable);
+      });
+    };
+
+    const onTransparencyChange = () => apply();
+    reducedTransparency.addEventListener("change", onTransparencyChange);
     return {
       resize,
       resizeLens,
       update,
+      destroy,
       get filter() { return enabled ? filterValue : ""; },
     };
   };
@@ -455,6 +670,7 @@
 
     const inputs = [...slider.querySelectorAll(':scope > .glass-slider__input')];
     const items = [...slider.querySelectorAll(':scope > .glass-slider__item')];
+    const rest = slider.querySelector('.glass-slider__rest');
     const thumb = slider.querySelector('.glass-slider__thumb');
     const material = window.createLiquidGlassMaterial?.(slider, thumb);
     const slots = inputs.map((input) => Number(input.value));
@@ -483,6 +699,7 @@
     let step = 1;
     let trackWidth = 1;
     let trackHeight = 1;
+    let barHeight = 1;
     let baseWidth = 1;
     let baseHeight = 1;
 
@@ -513,12 +730,18 @@
     let lastTime = 0;
     let lastFilter = '';
     let lensRadius = 1;
-    let lensBuiltW = 0;
-    let lensBuiltH = 0;
-    let lensBuiltAt = 0;
     let jumpSpan = 0;
     let jumpDir = 0;
     let lastTarget = 0;
+
+    // 缓存上一帧写入的样式值，且直接写到 thumb/rest/tint 自身（不每帧改写父容器 slider 的 CSS 变量），
+    // 避免触发 .glass-slider 整棵子树（含 ::before 底座滤镜与所有图标 SVG）的 Style Recalc。
+    const prev = {
+      thumbW: '', thumbH: '', thumbTop: '', thumbR: '',
+      thumbTf: '', thumbOp: '', restTf: '', restOp: '', tintOp: '',
+      clip: '', restHidden: false, gesture: false, interacting: false, state: '',
+    };
+    const itemPrev = items.map(() => ({ covered: false, scale: '', lift: '' }));
 
     // 选中胶囊以槽位中心对齐，两端允许负数/越界（参考图会探出底座）。
     const slotPosition = (slot) => (slot + .5) * step - baseWidth / 2;
@@ -535,7 +758,6 @@
       const speed = reduced ? 0 : clamp(vx / (step * config.speedRef), -config.speedClamp, config.speedClamp);
 
       // 点击：四周等比外扩（上下探出横幅 lensProtrude）；拖动：再向两侧扩到两个图标边缘。
-      const barHeight = slider.clientHeight;
       const margin = Math.max(0, (barHeight + lensProtrude * 2 - baseHeight) / 2);
       const clickWidth = baseWidth + margin * 2;
       const clickHeight = baseHeight + margin * 2;
@@ -572,45 +794,61 @@
       const visualTop = (trackHeight - visualHeight) / 2;
       lensRadius = layoutHeight / 2;
 
-      // 宽度通过 layout 变化（texture 不会被拉伸），translate 负责把中心对准 x。
-      thumb.style.width = `${layoutWidth.toFixed(2)}px`;
-      thumb.style.height = `${layoutHeight.toFixed(2)}px`;
-      thumb.style.top = `${(padTop + (trackHeight - layoutHeight) / 2).toFixed(2)}px`;
-      thumb.style.borderRadius = `${lensRadius.toFixed(2)}px`;
-      slider.style.setProperty('--drag-x', `${layoutLeft.toFixed(2)}px`);
-      // 静止胶囊用独立坐标；回弹时允许短暂 overshoot 出横幅一点，落定后再收进来。
-      const restSettled = !gesture && press < config.settled.restPress && Math.abs(vx) < config.settled.restV && Math.abs(bounce) < config.settled.restBounce && Math.abs(x - target) < config.settled.restX;
-      const restSlack = restSettled ? 0 : step * config.restSlack;
-      slider.style.setProperty('--rest-x', `${clamp(x, -restSlack, Math.max(0, trackWidth - baseWidth) + restSlack).toFixed(2)}px`);
-      slider.style.setProperty('--press', clamp(press, 0, 1).toFixed(4));
-      slider.style.setProperty('--stretch', stretch.toFixed(4));
-      slider.style.setProperty('--squash', squash.toFixed(4));
-      slider.style.setProperty('--lean', `${lean.toFixed(2)}deg`);
-      slider.style.setProperty('--light-x', `${lightX.toFixed(1)}%`);
+      // 宽度通过 layout 变化（texture 不会被拉伸），只在数值变化时写入避免每帧触发布局。
+      const wStr = `${layoutWidth.toFixed(2)}px`;
+      const hStr = `${layoutHeight.toFixed(2)}px`;
+      const topStr = `${(padTop + (trackHeight - layoutHeight) / 2).toFixed(2)}px`;
+      const rStr = `${lensRadius.toFixed(2)}px`;
+      if (prev.thumbW !== wStr) { prev.thumbW = wStr; thumb.style.width = wStr; }
+      if (prev.thumbH !== hStr) { prev.thumbH = hStr; thumb.style.height = hStr; }
+      if (prev.thumbTop !== topStr) { prev.thumbTop = topStr; thumb.style.top = topStr; }
+      if (prev.thumbR !== rStr) { prev.thumbR = rStr; thumb.style.borderRadius = rStr; }
 
-      // 位移贴图随元素尺寸缩放，放大期间仍然保留真实的边缘折射。
-      const refraction = material?.filter || `blur(.15px) saturate(1.2)`;
+      const clampedPress = clamp(press, 0, 1);
+      const restHidden = clampedPress >= .995;
+      if (prev.restHidden !== restHidden) {
+        prev.restHidden = restHidden;
+        slider.toggleAttribute('data-rest-hidden', restHidden);
+      }
+
+      const pressStr = clampedPress.toFixed(4);
+      const squashStr = squash.toFixed(4);
+      const leanStr = `${lean.toFixed(2)}deg`;
+      const thumbTf = `translate3d(${layoutLeft.toFixed(2)}px,0,0) scale(1,${squashStr}) skewX(${leanStr})`;
+      if (prev.thumbTf !== thumbTf) { prev.thumbTf = thumbTf; thumb.style.transform = thumbTf; }
+      if (prev.thumbOp !== pressStr) { prev.thumbOp = pressStr; thumb.style.opacity = pressStr; }
+      if (prev.tintOp !== pressStr) { prev.tintOp = pressStr; tint.style.opacity = pressStr; }
+
+      // 静止胶囊用独立坐标；完全隐藏期间跳过更新。
+      if (rest && !restHidden) {
+        const restSettled = !gesture && press < config.settled.restPress && Math.abs(vx) < config.settled.restV && Math.abs(bounce) < config.settled.restBounce && Math.abs(x - target) < config.settled.restX;
+        const restSlack = restSettled ? 0 : step * config.restSlack;
+        const restX = clamp(x, -restSlack, Math.max(0, trackWidth - baseWidth) + restSlack);
+        const restTf = `translate3d(${restX.toFixed(2)}px,0,0) scale(1,${squashStr}) skewX(${leanStr})`;
+        const restOp = (1 - clampedPress).toFixed(4);
+        if (prev.restTf !== restTf) { prev.restTf = restTf; rest.style.transform = restTf; }
+        if (prev.restOp !== restOp) { prev.restOp = restOp; rest.style.opacity = restOp; }
+      }
+
+      // 位移贴图已在 measure() 按展开态尺寸预光栅化，通过 feImage preserveAspectRatio="none"
+      // 在 GPU 侧平滑缩放，拖动/放大期间不再反复 DOMParser 重建滤镜。
+      const refraction = material?.filter || `brightness(var(--glass-lens-brightness, 1.1)) saturate(var(--glass-lens-saturate, 1.5))`;
       if (refraction !== lastFilter) {
         thumb.style.setProperty('--thumb-refraction', refraction);
         lastFilter = refraction;
       }
-      // 透镜放大时按当前尺寸重建位移贴图（节流 ~70ms / 10px），保留真实边缘折射。
-      if (material) {
-        const now = performance.now();
-        if ((Math.abs(layoutWidth - lensBuiltW) > 10 || Math.abs(layoutHeight - lensBuiltH) > 10) &&
-          now - lensBuiltAt > 70) {
-          lensBuiltW = layoutWidth;
-          lensBuiltH = layoutHeight;
-          lensBuiltAt = now;
-          material.resizeLens(layoutWidth, layoutHeight);
-        }
-      }
       material?.update(press, speed);
 
-      // 透镜实际外接框（缩放以中心为原点），用于裁剪选中色副本。
-      tint.style.clipPath =
-        `inset(${visualTop.toFixed(2)}px ${(trackWidth - visualLeft - visualWidth).toFixed(2)}px ${visualTop.toFixed(2)}px ${visualLeft.toFixed(2)}px ` +
-        `round ${(lensRadius * squash).toFixed(2)}px / ${(lensRadius * squash).toFixed(2)}px)`;
+      // 透镜实际外接框（缩放以中心为原点），用于裁剪选中色副本；静止隐藏时跳过写入。
+      if (clampedPress > .001) {
+        const clip =
+          `inset(${visualTop.toFixed(2)}px ${(trackWidth - visualLeft - visualWidth).toFixed(2)}px ${visualTop.toFixed(2)}px ${visualLeft.toFixed(2)}px ` +
+          `round ${(lensRadius * squash).toFixed(2)}px / ${(lensRadius * squash).toFixed(2)}px)`;
+        if (prev.clip !== clip) {
+          prev.clip = clip;
+          tint.style.clipPath = clip;
+        }
+      }
 
       // 被透镜中心附近盖住的图标放大并切成选中色；即使玻璃铺满横幅，也只亮相邻两个。
       const reach = Math.max(baseWidth * config.magnifyReach.width, step * config.magnifyReach.slot);
@@ -622,19 +860,34 @@
         const magnify = reduced ? 0 : proximity * energy;
         // 只在指针按住时预览选中色；点击跳转经过的图标不应亮起。
         const covered = Boolean(gesture) && press > config.pressThreshold && distance <= step * config.coverThreshold;
-        item.toggleAttribute('data-covered', covered);
-        tinted.get(item).toggleAttribute('data-covered', covered);
-        for (const surface of [item, tinted.get(item)]) {
-          surface.style.setProperty('--item-scale', (1 + magnify * config.magnify).toFixed(4));
-          surface.style.setProperty('--item-lift', `${(magnify * -config.magnifyLift).toFixed(2)}px`);
+        const state = itemPrev[index];
+        const copy = tinted.get(item);
+        if (state.covered !== covered) {
+          state.covered = covered;
+          item.toggleAttribute('data-covered', covered);
+          copy.toggleAttribute('data-covered', covered);
+        }
+        const scaleStr = (1 + magnify * config.magnify).toFixed(4);
+        const liftStr = `${(magnify * -config.magnifyLift).toFixed(2)}px`;
+        if (state.scale !== scaleStr) {
+          state.scale = scaleStr;
+          item.style.setProperty('--item-scale', scaleStr);
+          copy.style.setProperty('--item-scale', scaleStr);
+        }
+        if (state.lift !== liftStr) {
+          state.lift = liftStr;
+          item.style.setProperty('--item-lift', liftStr);
+          copy.style.setProperty('--item-lift', liftStr);
         }
       });
 
+      const hasGesture = Boolean(gesture);
       const interacting = Boolean(gesture || settling || press > .004 || grow > .004 || Math.abs(bounce) > .004);
-      slider.toggleAttribute('data-gesture', Boolean(gesture));
-      slider.toggleAttribute('data-interacting', interacting);
-      slider.dataset.state = gesture ? (gesture.dragging ? 'dragging' : 'pressed')
+      const nextState = gesture ? (gesture.dragging ? 'dragging' : 'pressed')
         : interacting ? 'settling' : 'idle';
+      if (prev.gesture !== hasGesture) { prev.gesture = hasGesture; slider.toggleAttribute('data-gesture', hasGesture); }
+      if (prev.interacting !== interacting) { prev.interacting = interacting; slider.toggleAttribute('data-interacting', interacting); }
+      if (prev.state !== nextState) { prev.state = nextState; slider.dataset.state = nextState; }
     };
 
     const tick = (time) => {
@@ -770,8 +1023,9 @@
       const style = getComputedStyle(slider);
       padLeft = parseFloat(style.paddingLeft);
       padTop = parseFloat(style.paddingTop);
+      barHeight = slider.clientHeight;
       trackWidth = slider.clientWidth - padLeft - parseFloat(style.paddingRight);
-      trackHeight = slider.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      trackHeight = barHeight - padTop - parseFloat(style.paddingBottom);
 
       step = trackWidth / slotCount;
       // 量测前先回到基准尺寸，避免把放大后的内联尺寸当成基准。
@@ -779,14 +1033,18 @@
       thumb.style.height = '';
       thumb.style.top = '';
       thumb.style.borderRadius = '';
+      prev.thumbW = prev.thumbH = prev.thumbTop = prev.thumbR = '';
+      prev.thumbTf = prev.thumbOp = prev.restTf = prev.restOp = prev.tintOp = '';
+      prev.clip = prev.state = '';
+      // 静态基准变量只在 measure() 写入一次（兼容外部读取 --stretch/--squash/--press 的测试脚本）。
+      slider.style.setProperty('--stretch', '1');
+      slider.style.setProperty('--squash', '1');
+      slider.style.setProperty('--press', '0');
       baseWidth = thumb.offsetWidth;
       baseHeight = thumb.offsetHeight;
-      lensBuiltW = baseWidth;
-      lensBuiltH = baseHeight;
-      lensBuiltAt = 0;
       lensRadius = baseHeight / 2;
       const readNumber = (name, fallback) => {
-        const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+        const value = parseFloat(style.getPropertyValue(name));
         return Number.isFinite(value) ? value : fallback;
       };
       maxGrow = readNumber('--glass-lens-grow', 1.5);
@@ -803,7 +1061,11 @@
       bounce = 0;
       vBounce = 0;
       lastFilter = '';
-      material?.resize();
+      // 按展开态尺寸预先生成透镜位移贴图（按住/拖动稳态与贴图 1:1 匹配，过渡帧由 GPU 缩放）。
+      const margin = Math.max(0, (barHeight + lensProtrude * 2 - baseHeight) / 2);
+      const lensHeight = baseHeight + margin * 2;
+      const lensWidth = Math.min(step * config.lensSlots, baseWidth * (1 + maxGrow), trackWidth * 1.02);
+      material?.resize(Math.max(baseWidth, lensWidth), Math.max(baseHeight, lensHeight));
       paint();
     };
 
@@ -853,15 +1115,7 @@
     });
 
     slider.addEventListener('pointermove', (event) => {
-      if (!gesture || event.pointerId !== gesture.id) {
-        // 桌面上光斑随指针轻微移动，营造“透镜反射环境”的错觉。
-        if (!reducedMotion.matches && event.pointerType === 'mouse') {
-          const rect = slider.getBoundingClientRect();
-          lightX += ((event.clientX - rect.left) / rect.width * 100 - lightX) * config.lightLerp;
-          if (!frame) paint();
-        }
-        return;
-      }
+      if (!gesture || event.pointerId !== gesture.id) return;
       const dx = event.clientX - gesture.startX;
       const dy = event.clientY - gesture.startY;
       if (!gesture.dragging) {
@@ -925,9 +1179,16 @@
         measure();
       },
       destroy() {
+        if (frame) cancelAnimationFrame(frame);
         resizeObserver.disconnect();
+        window.removeEventListener('blur', endGesture);
+        material?.destroy?.();
         tint.remove();
+        thumb.style.transform = '';
+        thumb.style.opacity = '';
+        if (rest) { rest.style.transform = ''; rest.style.opacity = ''; }
         slider.removeAttribute('data-enhanced');
+        slider.removeAttribute('data-rest-hidden');
         slider.dataset.liquidGlass = 'removed';
         instances.delete(api);
       },

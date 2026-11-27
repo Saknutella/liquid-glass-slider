@@ -35,29 +35,14 @@
         strength: 34, depth: 8, cab: 1.5, blur: 0,
         node: null, effect: "", key: "" },
     ];
-    let movingLayer = null;
-    let lastStrength = -1;
     let enabled = false;
-    let refractionScale = 1;
     let filterValue = "";
     let lensSize = null;
 
-    let lensScale = 1;
     // 透镜/底座的滤镜参数都可以用 CSS 变量覆盖，便于当成库复用时统一调参。
-    const readNum = (name, fallback) => {
-      const value = parseFloat(getComputedStyle(slider).getPropertyValue(name));
+    const readNum = (computed, name, fallback) => {
+      const value = parseFloat(computed.getPropertyValue(name));
       return Number.isFinite(value) ? value : fallback;
-    };
-    const applyStrength = (strength, cabPx) => {
-      if (!movingLayer || !Number.isFinite(strength)) return;
-      if (Math.abs(lastStrength - strength) < .2) return;
-      lastStrength = strength;
-      // 沿用 vendor 的三通道结构：R/G/B 的 scale 依次错开 2×cab、1×cab、0，越靠边色散越明显。
-      const offset = Number.isFinite(cabPx) ? cabPx : 0;
-      movingLayer.forEach((node, index) => {
-        const amount = strength + (2 - index) * offset;
-        if (Number.isFinite(amount)) node.setAttribute("scale", amount.toFixed(2));
-      });
     };
 
     const measureLayer = (index) => {
@@ -73,91 +58,118 @@
       return { width, height, radius };
     };
 
-    const apply = () => {
+    const buildLayer = (index, computed) => {
+      const layer = layers[index];
+      const size = measureLayer(index);
+      if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) return;
+      // vendor 结构 + 参考图的观感；所有数值都可以被 CSS 变量覆盖。
+      const strength = index === 1
+        ? readNum(computed, '--glass-lens-strength', 26)
+        : readNum(computed, '--glass-base-strength', layer.strength) * (size.height / 144);
+      const depth = index === 1
+        ? readNum(computed, '--glass-lens-depth', 6)
+        : readNum(computed, '--glass-base-depth', layer.depth) * (size.height / 144);
+      const cab = index === 1
+        ? readNum(computed, '--glass-lens-cab', 2.2)
+        : readNum(computed, '--glass-base-cab', layer.cab) * (size.height / 144);
+      const blur = index === 1
+        ? readNum(computed, '--glass-lens-blur', layer.blur)
+        : readNum(computed, '--glass-base-blur', layer.blur);
+      const brightness = index === 1
+        ? readNum(computed, '--glass-lens-brightness', 1.1)
+        : readNum(computed, '--glass-base-brightness', 1.03);
+      const saturate = index === 1
+        ? readNum(computed, '--glass-lens-saturate', 1.5)
+        : readNum(computed, '--glass-base-saturate', 1.3);
+
+      // 底座默认有 3px 高斯模糊且色散不足 0.5px，三通道色散完全被模糊淹没；
+      // 当色散量被模糊淹没时自动走单通道位移，省掉 7 个全尺寸 GPU 滤镜 Pass；
+      // 用户调高 --glass-base-cab 或降低 --glass-base-blur 时自动恢复三通道。
+      const effectiveCab = index === 0 && blur >= 1.5 && cab <= blur * 0.35 ? 0 : cab;
+
+      const key = [
+        size.width.toFixed(1), size.height.toFixed(1), size.radius.toFixed(1),
+        strength.toFixed(2), depth.toFixed(2), effectiveCab.toFixed(2),
+        blur.toFixed(2), brightness.toFixed(2), saturate.toFixed(2),
+      ].join("|");
+      if (layer.key === key && layer.node && document.getElementById(layer.id)) {
+        layer.element.style.setProperty(layer.variable, layer.effect);
+        if (index === 1) filterValue = layer.effect;
+        return;
+      }
+      layer.key = key;
+
+      const filter = window.LiquidGlassFilter.createDisplacementFilterNode(document, {
+        id: layer.id,
+        ...size,
+        depth,
+        strength,
+        chromaticAberration: effectiveCab,
+      });
+      const previous = document.getElementById(layer.id);
+      if (previous) previous.replaceWith(filter);
+      else defs.append(filter);
+      layer.node = filter;
+
+      // blur <= 0 时省略无意义的 blur(0px) 节点，避免额外滤镜图元。
+      const chain = [];
+      if (index === 1 && blur > 0.01) chain.push(`blur(${(blur / 2).toFixed(2)}px)`);
+      chain.push(`url("#${layer.id}")`);
+      if (blur > 0.01) chain.push(`blur(${blur.toFixed(2)}px)`);
+      chain.push(`brightness(${brightness})`, `saturate(${saturate})`);
+      layer.effect = chain.join(" ");
+      layer.element.style.setProperty(layer.variable, layer.effect);
+      if (index === 1) filterValue = layer.effect;
+    };
+
+    const apply = (onlyIndex = -1) => {
       enabled = supportsURL && !webkitOnly && (!reducedTransparency.matches || slider.hasAttribute("data-glass-allow-transparency"));
       slider.dataset.material = enabled ? "svg-refraction" : "frosted-fallback";
       if (!enabled) {
         layers.forEach((layer) => layer.element.style.removeProperty(layer.variable));
-        movingLayer = null;
         filterValue = "";
         return;
       }
-      layers.forEach((layer, index) => {
-        const size = measureLayer(index);
-        if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) return;
-        // vendor 结构 + 参考图的观感；所有数值都可以被 CSS 变量覆盖。
-        const strength = index === 1
-          ? readNum('--glass-lens-strength', 26)
-          : readNum('--glass-base-strength', layer.strength) * (size.height / 144);
-        const depth = index === 1
-          ? readNum('--glass-lens-depth', 6)
-          : readNum('--glass-base-depth', layer.depth) * (size.height / 144);
-        const cab = index === 1
-          ? readNum('--glass-lens-cab', 2.2)
-          : readNum('--glass-base-cab', layer.cab) * (size.height / 144);
-        const blur = index === 1 ? readNum('--glass-lens-blur', layer.blur) : layer.blur;
-        const brightness = index === 1
-          ? readNum('--glass-lens-brightness', 1.1)
-          : readNum('--glass-base-brightness', 1.03);
-        const saturate = index === 1
-          ? readNum('--glass-lens-saturate', 1.5)
-          : readNum('--glass-base-saturate', 1.3);
-        const key = [size.width.toFixed(1), size.height.toFixed(1), size.radius.toFixed(1),
-          strength.toFixed(2), depth.toFixed(2), cab.toFixed(2),
-          blur.toFixed(2), brightness.toFixed(2), saturate.toFixed(2)].join("|");
-        if (layer.key === key && layer.node && document.getElementById(layer.id)) {
-          layer.element.style.setProperty(layer.variable, layer.effect);
-          return;
-        }
-        layer.key = key;
-        if (index === 1) refractionScale = Math.min(1, size.height / 124);
-
-        const url = window.LiquidGlassFilter.getDisplacementFilter({
-          ...size,
-          depth,
-          strength,
-          chromaticAberration: cab,
-        });
-        // 解包库生成的 data URL：保留其节点，便于逐帧调整三通道强度。
-        const source = decodeURIComponent(url.slice(url.indexOf(",") + 1, url.lastIndexOf("#")));
-        const documentSVG = new DOMParser().parseFromString(source, "image/svg+xml");
-        const filter = document.importNode(documentSVG.querySelector("filter"), true);
-        filter.id = layer.id;
-        const previous = document.getElementById(layer.id);
-        if (previous) previous.replaceWith(filter);
-        else defs.append(filter);
-        layer.node = filter;
-        layer.effect = index === 1
-          ? `blur(${blur / 2}px) url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`
-          : `url("#${layer.id}") blur(${blur}px) brightness(${brightness}) saturate(${saturate})`;
-        layer.element.style.setProperty(layer.variable, layer.effect);
-        if (index === 1) {
-          movingLayer = [...filter.querySelectorAll("feDisplacementMap")];
-          filterValue = layer.effect;
-        }
-      });
-      lastStrength = -1;
-      // 完全沿用 vendor 生成的位移与三通道色散，不再逐帧改写 scale。
+      const computed = getComputedStyle(slider);
+      if (onlyIndex >= 0) {
+        buildLayer(onlyIndex, computed);
+      } else {
+        buildLayer(0, computed);
+        buildLayer(1, computed);
+      }
     };
 
-    const resize = () => {
-      lensSize = null;
+    const resize = (lensWidth, lensHeight) => {
+      lensSize = Number.isFinite(lensWidth) && Number.isFinite(lensHeight) && lensWidth >= 1 && lensHeight >= 1
+        ? { width: lensWidth, height: lensHeight, radius: lensHeight / 2 }
+        : null;
       apply();
     };
 
-    // 拖动放大时调用：按当前 layout 尺寸重建透镜贴图，保持真实的边缘折射。
+    // 按需更新透镜贴图尺寸（只重建透镜层，不触碰底座层）。
     const resizeLens = (width, height) => {
       lensSize = { width, height, radius: height / 2 };
-      apply();
+      apply(1);
     };
 
     const update = () => {};
 
-    reducedTransparency.addEventListener("change", resize);
+    const destroy = () => {
+      reducedTransparency.removeEventListener("change", onTransparencyChange);
+      layers.forEach((layer) => {
+        layer.node?.remove();
+        layer.node = null;
+        layer.element.style.removeProperty(layer.variable);
+      });
+    };
+
+    const onTransparencyChange = () => apply();
+    reducedTransparency.addEventListener("change", onTransparencyChange);
     return {
       resize,
       resizeLens,
       update,
+      destroy,
       get filter() { return enabled ? filterValue : ""; },
     };
   };
